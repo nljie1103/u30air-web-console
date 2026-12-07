@@ -49,12 +49,13 @@ try {
   page.on('pageerror', err => errors.push(err.message));
   await page.addInitScript(() => {
     window.__calls = [];
+    window.__bootState={enabled:false,prepared:false,restored:false};
     window.__devices = [{serial:"U30-AIR-TEST",state:"device"},{serial:"192.168.0.8:5555",state:"offline"}];
     const capture = (name, response) => async (...args) => {
       window.__calls.push({name,args});return response;
     };
     window.pywebview = { api: {
-      environment: capture('environment',{version:'3.0.1',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
+      environment: capture('environment',{version:'3.0.2',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
       list_devices: async () => {window.__calls.push({name:'list_devices',args:[]});return window.__devices},
       device_info: async serial => { const data = await capture('device_info',{
         brand:'ZTE',model:'U30 Air',manufacturer:'ZTE',android:'13',
@@ -63,6 +64,9 @@ try {
         installed_version:'2.5.0',listening_address:'192.168.0.1:9000',
         network_addresses:[{ip:'192.168.0.1',interface:'br0',role:'热点/局域网'}],
       })(serial); return serial==='SECOND-DEVICE' ? {...data,installed_version:null,install_state:'unknown',listening_address:''} : {...data,install_state:'installed'} },
+      read_boot:async serial=>{window.__calls.push({name:'read_boot',args:[serial]});return {...window.__bootState}},
+      configure_boot:async(serial,enabled)=>{window.__calls.push({name:'configure_boot',args:[serial,enabled]});window.__bootState.enabled=enabled;return {...window.__bootState}},
+      setup_boot_helper:capture('setup_boot_helper','请完成本机授权'),
       read_auth:capture('read_auth',{enabled:true,configured:true}),
       configure_auth:capture('configure_auth',{enabled:false,message:'saved'}),
       list_apps:capture('list_apps',[{name:'com.v2ray.ang',system:false,disabled:false}]),
@@ -70,7 +74,7 @@ try {
       choose_apk:capture('choose_apk','C:/Downloads/test.apk'),
       install_application:capture('install_application','Success'),
       get_logs:capture('get_logs',[]), clear_logs:capture('clear_logs',true),
-      check_release:capture('check_release',{version:'3.0.1',notes:'视觉恢复验证'}),
+      check_release:capture('check_release',{version:'3.0.2',notes:'视觉恢复验证'}),
       install_official_adb:capture('install_official_adb','C:\\Android\\adb.exe'),
     }};
   });
@@ -81,7 +85,7 @@ try {
   assert.equal(await page.locator('button.nav-item').count(),6);
   const sidebarColor = await page.locator('.sidebar').evaluate(el=>getComputedStyle(el).backgroundColor);
   assert.equal(sidebarColor,'rgb(255, 255, 255)');
-  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.1'),true);
+  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.2'),true);
   console.log('PASS restored original shadcn-style sidebar and four dashboard cards');
 
   await page.locator('.sidebar-toggle').click();
@@ -102,6 +106,22 @@ try {
   await page.locator('#ipField').waitFor();
   assert.equal(await page.locator('#ipField').inputValue(),'192.168.0.1');
   await page.locator('.auth-setup').waitFor();
+  const bootToggle=page.getByRole('checkbox',{name:'启用设备开机自启'});
+  await bootToggle.waitFor();
+  assert(await bootToggle.isDisabled());
+  await page.evaluate(()=>{window.__bootState.prepared=true});
+  await page.getByRole('button',{name:'刷新自启状态'}).click();
+  await page.waitForFunction(()=>!Array.from(document.querySelectorAll('label')).find(e=>e.textContent.includes('启用设备开机自启')).querySelector('input').disabled);
+  await bootToggle.click();
+  await page.getByRole('dialog',{name:'启用设备开机自启'}).getByRole('button',{name:'确认设置'}).click();
+  await page.waitForFunction(()=>window.__calls.some(c=>c.name==='configure_boot'&&c.args[0]==='U30-AIR-TEST'&&c.args[1]===true));
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('label')).find(e=>e.textContent.includes('启用设备开机自启')).querySelector('input').checked);
+  await bootToggle.click();
+  await page.getByRole('dialog',{name:'关闭设备开机自启'}).getByRole('button',{name:'确认设置'}).click();
+  await page.waitForFunction(()=>window.__calls.some(c=>c.name==='configure_boot'&&c.args[1]===false));
+  await page.waitForFunction(()=>!Array.from(document.querySelectorAll('label')).find(e=>e.textContent.includes('启用设备开机自启')).querySelector('input').checked);
+  console.log('PASS desktop boot setup gate and selected-device toggle');
+
   assert(await page.getByText('升级时保留原来的网页登录设置').count()>0);
   await page.getByText('升级时保留原来的网页登录设置').click();
   await page.locator('#installPassword').waitFor({state:'hidden'});

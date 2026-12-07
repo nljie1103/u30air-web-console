@@ -228,6 +228,37 @@ class DesktopBridge:
             return {"url": url, "password": password, "version": package.version, "auth_kept": auth_enabled is None}
         return self._execute("安装本地版本 · " + serial, operation)
 
+    def _boot_action(self, serial: str, action: str) -> dict:
+        from adb_client import DATA_DIR
+        result = json.loads(self._ready(serial).shell(serial, DATA_DIR + "/current", "-boot-action", action, timeout=20))
+        if not isinstance(result, dict) or type(result.get("enabled")) is not bool or type(result.get("prepared")) is not bool:
+            raise ValueError("设备自启状态无效")
+        return result
+
+    def read_boot(self, serial: str) -> dict:
+        return self._boot_action(serial, "status")
+
+    def configure_boot(self, serial: str, enabled: bool) -> dict:
+        if type(enabled) is not bool:
+            raise ValueError("自启配置格式错误")
+        return self._execute("设置设备开机自启 · " + serial,
+                             lambda: self._boot_action(serial, "enable" if enabled else "disable"))
+
+    def setup_boot_helper(self, serial: str) -> str:
+        import sys
+        from device_job import run_device_job
+        root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1] / "web-console" / "boot-helper"
+        apk = root / "awd-boot-helper.apk"
+        if not apk.is_file():
+            raise ValueError("当前客户端未包含签名的开机辅助 APK")
+        def setup():
+            self._boot_action(serial, "status")  # Reject old service versions before any upload.
+            adb = self._ready(serial)
+            run_device_job(adb, serial, {"operation":"apk"}, {"payload.apk":apk})
+            adb.shell(serial,"am","start","-n","org.jiuliu.awd.boot/.SetupActivity",timeout=20)
+            return "辅助组件已安装，请在 Android 屏幕上打开并完成本机 ADB 授权"
+        return self._execute("安装开机辅助组件 · " + serial, setup)
+
     def read_auth(self, serial: str) -> dict:
         return read_device_auth(self._ready(serial), serial)
 

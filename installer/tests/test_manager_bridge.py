@@ -22,7 +22,7 @@ class TestDesktopBridge(unittest.TestCase):
 
     def test_version_and_config(self):
         env = self.bridge.environment()
-        self.assertEqual(env["version"], "3.0.1")
+        self.assertEqual(env["version"], "3.0.2")
         self.assertIn("adb_found", env)
         self.assertTrue(Path(self.bridge.settings_file).parent.is_dir())
 
@@ -79,6 +79,24 @@ class TestDesktopBridge(unittest.TestCase):
         # Bridge does not offer arbitrary command execution or generic shell APIs.
         for name in ("run_shell", "exec_command", "root", "adb_shell"):
             self.assertFalse(hasattr(self.bridge, name))
+
+    def test_boot_toggle_uses_fixed_device_command_and_boolean(self):
+        from unittest.mock import Mock
+        from adb_client import DATA_DIR
+        device=Mock()
+        device.shell.return_value='{"enabled":true,"prepared":true,"restored":false}'
+        with patch.object(self.bridge,"_ready",return_value=device):
+            self.assertTrue(self.bridge.read_boot("A")["enabled"])
+            self.assertTrue(self.bridge.configure_boot("A",True)["enabled"])
+            device.shell.assert_called_with("A",DATA_DIR+"/current","-boot-action","enable",timeout=20)
+            with self.assertRaises(ValueError):
+                self.bridge.configure_boot("A","false")
+            device.shell.return_value='{"enabled":false,"prepared":true}'
+            self.assertFalse(self.bridge.configure_boot("B",False)["enabled"])
+            device.shell.assert_called_with("B",DATA_DIR+"/current","-boot-action","disable",timeout=20)
+            device.shell.return_value='{"enabled":"true","prepared":false}'
+            with self.assertRaises(ValueError):
+                self.bridge.read_boot("A")
 
 
 if __name__ == "__main__":

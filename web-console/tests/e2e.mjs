@@ -28,6 +28,7 @@ const labels = new Map([
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg==', 'base64');
 const calls = [];
 let apkEnabled = false;
+let bootState={enabled:false,prepared:false,restored:false};
 let listMode="normal";
 
 const server = createServer(async (req, res) => {
@@ -38,6 +39,10 @@ const server = createServer(async (req, res) => {
   };
   if (path.pathname === '/assets/app.css') return respond(200, readFileSync(join(root, 'app.css')), 'text/css');
   if (path.pathname === '/assets/app-icon.svg') return respond(200, readFileSync(join(root, 'app-icon.svg')), 'image/svg+xml');
+  if (path.pathname === '/api/boot/config') {
+    if(req.method==='POST'){let body='';for await(const c of req)body+=c;const config=JSON.parse(body);calls.push({action:'boot-config',...config});bootState.enabled=config.enabled;}
+    return respond(200,bootState);
+  }
   if (path.pathname === '/api/apk/config') {
     if (req.method === 'POST') {let body='';for await(const c of req)body+=c;apkEnabled=JSON.parse(body).enabled;}
     return respond(200,{enabled:apkEnabled});
@@ -50,7 +55,7 @@ const server = createServer(async (req, res) => {
   }
   if (path.pathname === '/assets/app.js') return respond(200, readFileSync(join(root, 'app.js')), 'text/javascript');
   if (path.pathname === '/') return respond(200, readFileSync(join(root, 'index.html')), 'text/html');
-  if (path.pathname === '/api/status') return respond(200, { version: '3.0.1', manufacturer: 'ZTE', model: 'U30 Air', android: '13', abi: 'arm64-v8a' });
+  if (path.pathname === '/api/status') return respond(200, { version: '3.0.2', manufacturer: 'ZTE', model: 'U30 Air', android: '13', abi: 'arm64-v8a' });
   if (path.pathname === '/api/metrics') return respond(200, {
     cpuPercent: 28.5, cpuCores: 8,
     memoryTotal: 4294967296, memoryUsed: 2147483648,
@@ -179,6 +184,19 @@ try {
   await page.waitForFunction(()=>document.querySelector('#apkProgress')?.textContent==='安装完成');
   assert(calls.some(c=>c.action==='apk-install'&&c.kind==='application/vnd.android.package-archive'));
   console.log('PASS web APK enable, direct download and file upload');
+  await page.locator('#bootMode').getByText('已关闭').waitFor();
+  assert(await page.locator('#bootToggle').isDisabled());
+  bootState.prepared=true;
+  await page.locator('#bootRefresh').click();
+  await page.waitForFunction(()=>!document.querySelector('#bootToggle').disabled);
+  page.once('dialog',d=>d.accept());
+  await page.locator('#bootToggle').check();
+  await page.waitForFunction(()=>document.querySelector('#bootMode')?.textContent.includes('待重启验证'));
+  assert(calls.some(c=>c.action==='boot-config'&&c.enabled===true));
+  await page.locator('#bootToggle').uncheck();
+  await page.locator('#bootMode').getByText('已关闭').waitFor();
+  assert(calls.some(c=>c.action==='boot-config'&&c.enabled===false));
+  console.log('PASS web boot toggle, setup gating and honest pending status');
   await page.locator('#authMode').getByText('无需登录').waitFor();
   await page.locator('#authToggle').check();
   await page.locator('#authPassword').fill('1');

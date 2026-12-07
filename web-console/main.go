@@ -301,6 +301,51 @@ func (a *app) handler() http.Handler {
 			fail(w, 405, "method not allowed")
 		}
 	})
+	mux.HandleFunc("/api/boot/config", func(w http.ResponseWriter, r *http.Request) {
+		if !a.authed(r) {
+			fail(w, 401, "login required")
+			return
+		}
+		if r.Method == "GET" {
+			status, err := getBootStatus(a.state)
+			if err != nil {
+				fail(w, 500, "无法读取自启设置")
+				return
+			}
+			respond(w, 200, status)
+			return
+		}
+		if r.Method != "POST" {
+			fail(w, 405, "method not allowed")
+			return
+		}
+		if !a.validMutation(r) {
+			fail(w, 403, "forbidden")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1024)
+		var data struct{ Enabled *bool }
+		if json.NewDecoder(r.Body).Decode(&data) != nil || data.Enabled == nil {
+			fail(w, 400, "自启设置格式错误")
+			return
+		}
+		lock, err := acquireWriteMaintenance(a.state)
+		if err != nil {
+			fail(w, 409, "设备正在维护")
+			return
+		}
+		defer lock.Close()
+		if !a.authed(r) {
+			fail(w, 403, "forbidden")
+			return
+		}
+		status, err := setBootConfig(a.state, *data.Enabled)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		respond(w, 200, status)
+	})
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		if !a.authed(r) {
 			fail(w, 401, "login required")
@@ -616,8 +661,19 @@ func main() {
 	waitJob := flag.String("wait-job", "", "等待设备端维护事务")
 	previous := flag.String("previous", "", "上一版本相对路径")
 	expected := flag.String("expected", "", "目标版本")
+	bootAction := flag.String("boot-action", "", "设备开机启动控制")
 	showVersion := flag.Bool("version", false, "显示版本")
 	flag.Parse()
+	if *bootAction != "" {
+		result, err := runBootAction(*state, *bootAction)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *showVersion {
 		fmt.Println(version)
 		return

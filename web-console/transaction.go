@@ -342,7 +342,7 @@ func deployTransaction(state, stage string, req deploymentRequest, lock *os.File
 		}
 	}
 	var targetRel, target, version string
-	paths := []string{"start.sh", "stop.sh", "auth.json", "password.txt"}
+	paths := []string{"start.sh", "stop.sh", "auth.json", "password.txt", "boot.json"}
 	if req.Operation == "deploy" {
 		if !releaseTagRe.MatchString("v" + req.Version) {
 			return errors.New("invalid candidate version")
@@ -443,7 +443,7 @@ func deployTransaction(state, stage string, req deploymentRequest, lock *os.File
 		if !waitManagedHealth(state, req.Address, version, child.Process.Pid, 20) {
 			return errors.New("new service instance failed readiness check")
 		}
-		return nil
+		return updateBootEndpoint(state, req.Address)
 	}()
 	if runErr == nil {
 		_ = child.Process.Release()

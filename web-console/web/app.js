@@ -114,6 +114,32 @@ if(login){
  byId('apkChoose').addEventListener('click',()=>byId('apkFile').click());
  byId('apkFile').addEventListener('change',e=>{const file=e.target.files[0];e.target.value='';if(file)void installAPK(file,true)});
  void loadAPKConfig();
+ const bootToggle=byId('bootToggle');
+ let bootBusy=false,bootState=null,bootGeneration=0;
+ function renderBoot(state){
+  bootState=state;
+  bootToggle.checked=state.enabled;
+  bootToggle.disabled=bootBusy||(!state.prepared&&!state.enabled);
+  byId('bootMode').textContent=state.enabled?(state.prepared?(state.restored?'本次开机恢复成功':'已设置 · 待重启验证'):'已设置 · 辅助组件不可用'):'已关闭';
+  byId('bootHint').textContent=state.prepared?'已完成辅助组件连接验证；实际开机恢复取决于固件及本机 ADB。':'请在 Windows 管理器安装开机辅助组件并完成授权。';
+ }
+ async function refreshBoot(){
+  if(bootBusy)return;
+  const gen=++bootGeneration;
+  try{const state=await api('/api/boot/config');if(gen===bootGeneration&&!bootBusy)renderBoot(state)}
+  catch{if(gen===bootGeneration&&!bootBusy){bootState=null;bootToggle.disabled=true;byId('bootMode').textContent='读取失败'}}
+ }
+ bootToggle.addEventListener('change',async()=>{
+  if(!bootState||bootBusy)return;
+  const enabled=bootToggle.checked;
+  if(enabled&&!confirm('确认在设备重启后自动启动网页桌面？需要已授权的本机 ADB。')){renderBoot(bootState);return}
+  bootBusy=true;++bootGeneration;bootToggle.disabled=true;
+  try{renderBoot(await api('/api/boot/config','POST',{enabled}));toast(enabled?'已保存自启设置，实际效果需重启验证':'已关闭开机自启')}
+  catch(e){toast(e.message)}
+  finally{bootBusy=false;await refreshBoot()}
+ });
+ byId('bootRefresh').addEventListener('click',()=>void refreshBoot());
+ void refreshBoot();setInterval(()=>void refreshBoot(),15000);
  let passwordWasEnabled=false;
  const authToggle=byId('authToggle'),authPassword=byId('authPassword');
  const syncAuthVisibility=()=>{

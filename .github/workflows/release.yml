@@ -13,7 +13,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  boot-helper:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: 验证开机辅助 APK 签名及源代码一致性
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TEMP/awd-boot-sdk"
+          mkdir -p "$SDK"
+          curl -fLsS --retry 3 --max-time 180 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$SDK/platform.zip"
+          curl -fLsS --retry 3 --max-time 180 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$SDK/tools.zip"
+          (cd "$SDK" && printf '%s  %s\n' 16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3 platform.zip e858c4b60069d0431051b225d384413b1643e1289b00a4825aed347f25bd510f tools.zip | sha256sum -c -)
+          unzip -qo "$SDK/platform.zip" -d "$SDK"
+          unzip -qo "$SDK/tools.zip" -d "$SDK"
+          ANDROID_JAR="$SDK/android-34/android.jar" ANDROID_BUILD_TOOLS="$SDK/android-14" bash web-console/boot-helper/verify.sh
+
   windows:
+    needs: boot-helper
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -76,13 +98,13 @@ jobs:
           $env:GOARCH = "arm64"
           Push-Location web-console
           try {
-            go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go
+            go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go boot.go
             if ($LASTEXITCODE -ne 0) { throw "Android maintenance helper build failed" }
           } finally {
             Pop-Location
             Remove-Item Env:GOOS,Env:GOARCH -ErrorAction SilentlyContinue
           }
-          python -m PyInstaller --add-data "installer/build/awd-maintenance:." --noconfirm --clean --onefile --console --name worker --distpath installer/host/build installer/worker.py
+          python -m PyInstaller --add-data "web-console/boot-helper/awd-boot-helper.apk:." --add-data "installer/build/awd-maintenance:." --noconfirm --clean --onefile --console --name worker --distpath installer/host/build installer/worker.py
           if ($LASTEXITCODE -ne 0) { throw "Python worker build failed" }
           $env:CGO_ENABLED = "0"
           Push-Location installer/host
@@ -197,6 +219,7 @@ jobs:
           mkdir -p dist/package/installer
           cp README.md dist/package/README.md
           cp web-console/deploy/* dist/package/installer/
+          cp web-console/boot-helper/awd-boot-helper.apk dist/package/awd-boot-helper.apk
           cp web-console/THIRD_PARTY_NOTICES.md dist/package/THIRD_PARTY_NOTICES.md
           printf '%s\n' "$VERSION" > dist/package/VERSION
           (cd web-console && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags nativeicons -trimpath -ldflags "-s -w -X main.version=$VERSION" -o ../dist/package/desktopd .)
@@ -205,7 +228,7 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           "$(go env GOPATH)/bin/govulncheck" -mode=binary dist/package/desktopd
           "$(go env GOPATH)/bin/govulncheck" -mode=binary dist/windows/AndroidWebDesktopManager.exe
-          (cd dist/package && zip -q -r ../android-web-desktop-arm64.zip README.md VERSION desktopd THIRD_PARTY_NOTICES.md installer)
+          (cd dist/package && zip -q -r ../android-web-desktop-arm64.zip README.md VERSION desktopd THIRD_PARTY_NOTICES.md awd-boot-helper.apk installer)
           unzip -t dist/android-web-desktop-arm64.zip | tail -1
           sha256sum dist/android-web-desktop-arm64.zip dist/windows/AndroidWebDesktopManager.exe dist/windows/AndroidWebDesktopManager-Portable.zip
       - uses: actions/upload-artifact@v4

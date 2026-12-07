@@ -41,7 +41,7 @@ class TestDeviceTransaction(unittest.TestCase):
         cls.binary = cls.root / "desktopd"
         cls.helper = cls.root / "maintenance"
         subprocess.run(["go","build","-ldflags",f"-X main.version={VERSION}","-o",str(cls.binary),"."],cwd=SOURCE,check=True,timeout=120)
-        subprocess.run(["go","build","-o",str(cls.helper),"maintenance_tool.go","device_job.go","transaction.go","cli_deploy.go","service.go","auth_config.go"],cwd=SOURCE,check=True,timeout=120)
+        subprocess.run(["go","build","-o",str(cls.helper),"maintenance_tool.go","device_job.go","transaction.go","cli_deploy.go","service.go","auth_config.go","boot.go"],cwd=SOURCE,check=True,timeout=120)
 
     def setUp(self):
         self.testdir = Path(tempfile.mkdtemp(dir=self.root))
@@ -179,3 +179,42 @@ class TestDeviceTransaction(unittest.TestCase):
         self.assertTrue(result["ok"],result)
         self.assertEqual(result["address"],addr)
         self.ready(a,addr)
+
+    def test_boot_start_uses_actual_service_and_disabling_prevents_restart(self):
+        state=self.state("boot")
+        addr=self.address()
+        self.assertTrue(self.deploy(state,addr,auth_enabled=True,auth_password="boot-test")["ok"])
+        args=[str(self.binary),"-state-dir",str(state),"-boot-action"]
+        def boot(action,success=True):
+            p=subprocess.run(args+[action],capture_output=True,text=True,timeout=35)
+            self.assertEqual(p.returncode==0,success,p.stderr)
+            return json.loads(p.stdout) if success else None
+        self.assertFalse(boot("status")["enabled"])
+        boot("enable",False) # Linux has no Android helper/authorization.
+        # Inject an already enabled configuration fixture, not a mock of the
+        # boot execution. All launch/health/lock operations are real Linux.
+        cfg={"enabled":True,"address":addr,"enabled_boot_id":"previous-test-boot"}
+        (state/"boot.json").write_text(json.dumps(cfg))
+        self.assertEqual(boot("run")["result"],"running")
+        old_pid=(state/"server.pid").read_bytes()
+        self.assertEqual(boot("run")["result"],"running")
+        self.assertEqual((state/"server.pid").read_bytes(),old_pid)
+        subprocess.run([str(self.binary),"-state-dir",str(state),"-service-action","stop"],check=True,timeout=10)
+        # Simulate stale/reused PID after reboot. Never signal this test process.
+        (state/"server.pid").write_text(str(os.getpid())+"\n")
+        with (state/"update.lock").open("r+") as lock:
+            self.fcntl.flock(lock,self.fcntl.LOCK_EX|self.fcntl.LOCK_NB)
+            boot("run",False)
+        self.assertEqual(boot("run")["result"],"started")
+        self.ready(state,addr)
+        self.assertNotEqual((state/"server.pid").read_text().strip(),str(os.getpid()))
+        self.assertTrue(boot("status")["restored"])
+        original=(state/"auth.json").read_bytes()
+        self.assertTrue(self.deploy(state,self.address(),preserve_port=True)["ok"])
+        self.assertEqual(json.loads((state/"boot.json").read_text())["address"],addr)
+        self.assertEqual((state/"auth.json").read_bytes(),original)
+        self.assertFalse(boot("disable")["enabled"])
+        self.ready(state,addr) # Disabling does not stop the current service.
+        subprocess.run([str(self.binary),"-state-dir",str(state),"-service-action","stop"],check=True,timeout=10)
+        self.assertEqual(boot("run")["result"],"disabled")
+        self.assertFalse((state/"server.pid").exists())

@@ -10,7 +10,7 @@ METHODS = frozenset({
     "environment", "list_devices", "device_info", "list_apps", "get_logs",
     "clear_logs", "connect", "set_adb_path", "install_official_adb",
     "check_release", "install_latest", "install_local", "read_auth",
-    "configure_auth", "uninstall", "install_application", "uninstall_app",
+    "configure_auth", "read_boot", "configure_boot", "setup_boot_helper", "uninstall", "install_application", "uninstall_app",
     "set_system_app", "reboot", "poweroff", "open_web",
 })
 

@@ -60,6 +60,13 @@
     <p id="uptimeText" class="metric-uptime">运行时间：—</p>
    </section>
    <section class="panel"><div class="panel-head"><h2>设备信息</h2></div><div class="info-line"><span>Android</span><b id="androidVersion">—</b></div><div class="info-line"><span>架构</span><b id="architecture">—</b></div><div class="info-line"><span>访问地址</span><b id="hostName">—</b></div></section>
+   <section class="panel" id="bootPanel">
+    <div class="panel-head"><h2>设备开机自启</h2><span id="bootMode" class="small-muted">正在读取</span></div>
+    <p>Android 重启后恢复本机网页服务。首次须在 Windows 管理器安装辅助组件，并在设备上完成本机 ADB 授权。关闭开关不会停止当前服务。</p>
+    <label class="auth-toggle"><input type="checkbox" id="bootToggle" disabled> 启用设备开机自启</label>
+    <p id="bootHint" aria-live="polite">正在检查辅助组件…</p>
+    <button id="bootRefresh" class="light" type="button">刷新自启状态</button>
+   </section>
    <section class="panel" id="authPanel">
     <div class="panel-head"><h2>访问密码</h2><span id="authMode" class="small-muted">正在读取</span></div>
     <p>自行选择是否开启登录。关闭后同一局域网的设备可直接使用控制台。</p>

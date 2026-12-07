@@ -79,6 +79,8 @@ const installAuthEnabled = ref(false)
 const installPassword = ref('')
 const currentAuthEnabled = ref(true)
 const currentAuthKnown = ref(false)
+const bootState = ref<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean}|null>(null)
+let bootGeneration=0
 const editAuthEnabled = ref(true)
 const editAuthPassword = ref('')
 const modal = ref<DialogData | null>(null)
@@ -208,6 +210,7 @@ async function refreshDevicesQuietly() {
     }
   } catch { if (modal.value?.serial) { closeDialog(); showToast("设备扫描失败，已取消操作", "error") } }
   finally { quietScanBusy = false }
+  if(current.value==='deployment' && !loading.value && selectedReady.value) void loadBoot()
 }
 async function clearLogs() {
   if (preview) { entries.value = []; return }
@@ -268,7 +271,7 @@ async function loadDevice(serial: string) {
     info.value = data
     targetIp.value = data.preferred_ip || data.ips?.[0] || ''
     keepExistingAuth.value = true
-    if (data.installed_version) void loadAuth()
+    if (data.installed_version) { void loadAuth(); void loadBoot() }
     else currentAuthKnown.value = false
     if (current.value === 'applications') void loadApps()
   } catch (cause: any) {
@@ -342,6 +345,8 @@ watch(selected, () => {
   editAuthPassword.value = ''
   currentAuthKnown.value = false
   pendingInstall.value = null
+  bootState.value = null
+  ++bootGeneration
 }, { flush: 'sync' })
 watch([selected, selectedReady], () => {
   ++deviceEpoch
@@ -397,7 +402,7 @@ async function reloadInfo() {
     keepExistingAuth.value = true
     installPassword.value = ''
     currentAuthKnown.value = false
-    if (installed.value) await loadAuth()
+    if (installed.value) { await loadAuth(); await loadBoot() }
     showToast('设备信息已更新')
   })
 }
@@ -406,6 +411,40 @@ async function checkRelease() {
     release.value = result
     showToast('已获取最新版本 v' + result.version)
   })
+}
+async function loadBoot() {
+  if (!selected.value || !installed.value || preview) return
+  const serial=selected.value, epoch=deviceEpoch, generation=++bootGeneration
+  try {
+    const result=await invoke<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean}>('read_boot',serial)
+    if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) bootState.value=result
+  } catch {
+    if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) bootState.value=null
+  }
+}
+function changeBoot(event: Event) {
+  const checkbox=event.target as HTMLInputElement
+  const enabled=checkbox.checked
+  checkbox.checked=Boolean(bootState.value?.enabled)
+  if(!requireDevice() || !bootState.value) return
+  const serial=selected.value, epoch=deviceEpoch
+  openDialog({serial,title:enabled?'启用设备开机自启':'关闭设备开机自启',
+    description:enabled?'设备重启后将尝试使用已授权的本机 ADB 恢复网页服务。实际效果需重启验证。':'关闭仅影响下次开机，不会停止当前网页服务。',
+    confirmText:'确认设置',onConfirm:async()=>{
+      ++bootGeneration
+      await work('保存设备自启设置…',()=>invoke('configure_boot',serial,enabled),async()=>{
+        if(selected.value===serial && epoch===deviceEpoch) await loadBoot()
+        showToast('设备自启设置已保存')
+      })
+    }})
+}
+function prepareBoot() {
+  if(!requireDevice() || !installed.value || !bootState.value) return
+  const serial=selected.value
+  openDialog({serial,title:'安装开机辅助组件',description:'安装本项目 Android 辅助 APK。随后请在 Android 屏幕上打开组件并完成本机 ADB 授权；不会自动打开系统调试。',
+    confirmText:'安装辅助组件',onConfirm:async()=>{
+      await work('安装开机辅助组件…',()=>invoke<string>('setup_boot_helper',serial),async(result)=>{showToast(result,'info');await loadBoot()})
+    }})
 }
 async function loadAuth() {
   if (!selected.value || preview || !installed.value) return
@@ -492,6 +531,7 @@ async function onInstalled(result: ResultInstall, serial: string, epoch: number)
   installPassword.value = ''
   keepExistingAuth.value = true
   void loadAuth()
+  void loadBoot()
   showToast('网页桌面 v' + result.version + ' 已安装')
 }
 function uninstall() {
@@ -507,6 +547,7 @@ function uninstall() {
           info.value.install_state = 'absent'
           info.value.listening_address = ''
           currentAuthKnown.value = false
+          bootState.value = null
           keepExistingAuth.value = true
         }
         showToast(result)
@@ -696,6 +737,7 @@ watch(collapsed, v => {
   try { localStorage.setItem('awd-sidebar-collapsed', String(v)) } catch { /* ignored */ }
 })
 watch(current, page => {
+  if(page==='deployment') void loadBoot()
   deviceMenuOpen.value = false
   if (preview) return
   if (page === 'applications' && selected.value &&
@@ -1091,6 +1133,14 @@ watch(showSystem, () => {
                 <pre>{{ release.notes || '暂无更新说明' }}</pre>
               </div>
               <div class="note-card"><Info :size="18" /><p>下载时校验 SHA256；新版服务未通过健康检查时，将尝试恢复上一版本。</p></div>
+              <div v-if="installed" class="auth-existing">
+                <div class="separator"></div>
+                <div class="panel-head"><div><h2>设备开机自启</h2><p>与网页控制台同步</p></div></div>
+                <label class="auth-check"><input type="checkbox" :checked="bootState?.enabled || false" :disabled="!bootState || !selectedReady || !!loading || (!bootState.prepared && !bootState.enabled)" @change="changeBoot" />启用设备开机自启</label>
+                <p class="field-help">{{ !bootState ? '未能读取自启状态，请升级设备服务或刷新。' : bootState.prepared ? (bootState.restored ? '本次开机已有恢复成功记录。' : '辅助组件已连接；实际自启效果需重启验证。') : '尚未完成辅助组件授权。' }}</p>
+                <button class="btn btn-outline full-button" :disabled="!bootState || !selectedReady || !!loading" @click="prepareBoot">安装或打开开机辅助组件</button>
+                <button class="btn btn-outline full-button" :disabled="!selectedReady || !!loading" @click="loadBoot">刷新自启状态</button>
+              </div>
               <div v-if="installed" class="auth-existing">
                 <div class="separator"></div>
                 <div class="panel-head"><div><h2>修改现有网页密码</h2><p>无需重新下载 APK 或重装控制台</p></div>

@@ -132,6 +132,18 @@ Windows 中进入「应用管理 → APK 安装器」。网页端先启用「APK
 
 网页端重启及关机需要确认。设备彻底关机后热点也会断开，不能依靠网页重新开机。
 
+### 设备开机自启
+
+默认关闭；不要求 Root。启用的是 Android 设备的网页桌面服务，不是 Windows 客户端开机启动。
+
+1. 在 Windows「部署与更新」安装或打开开机辅助组件（Android 安装包中也附带 `awd-boot-helper.apk`）。
+2. 在设备屏幕或远程桌面中打开辅助组件，点击「授权并检测本机连接」。组件只连接既有的本机 ADB（127.0.0.1:5555），如出现 Android 系统授权提示，需由设备所有者亲自确认。
+3. 返回 Windows 或 8765 网页，刷新自启状态后开启「设备开机自启」。两个入口读取同一设备端配置，关闭不会停止当前服务。
+4. 重启 Android，确认原监听地址恢复并查看本次开机恢复记录。
+
+> [!IMPORTANT]
+> 无 Root 的开机启动取决于固件、系统开机广播、后台运行限制以及本机 ADB 在重启后是否继续可用。仅有 USB 调试或普通无线配对并不代表支持固定的本机 ADB 端口。项目不会自动开放 ADB、绕过授权或修改系统分区；不应将 ADB 端口暴露到不可信网络。若辅助组件被强行停止、清除数据、系统撤销授权或设备地址发生变化，可能需要重新授权或部署。卸载网页服务会删除自启配置；可在 Android 应用管理中另行卸载辅助 APK。
+
 ### 升级与卸载
 
 通过 Windows「部署与更新」或 8765「检查更新」获取 GitHub 最新版。更新包使用 HTTPS 与 SHA256 校验；Windows 和网页的更新流程具有健康检查及恢复机制。由旧版本升级至 v3 时，推荐通过 Windows 管理器或命令行部署，以完整应用新版事务与启动脚本。
@@ -222,13 +234,13 @@ $env:GOARCH = "arm64"
 $env:CGO_ENABLED = "0"
 Push-Location web-console
 try {
-    go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go
+    go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go boot.go
     if ($LASTEXITCODE -ne 0) { throw "Android maintenance helper build failed" }
 } finally {
     Pop-Location
     Remove-Item Env:GOOS,Env:GOARCH -ErrorAction SilentlyContinue
 }
-python -m PyInstaller --add-data "installer/build/awd-maintenance:." --onefile --console --name worker --distpath installer/host/build installer/worker.py
+python -m PyInstaller --add-data "web-console/boot-helper/awd-boot-helper.apk:." --add-data "installer/build/awd-maintenance:." --onefile --console --name worker --distpath installer/host/build installer/worker.py
 Set-Location installer/host
 go run ./resources
 $env:CGO_ENABLED = "0"
@@ -254,6 +266,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags nativeicons -trimpath -ldfl
 ```
 
 </details>
+
+开机辅助 APK 使用离线签名，公开 APK 仅作为必要的发行输入保留；CI 使用 Android SDK 34、Java 21 重新编译并逐字节验证 DEX 与清单，同时校验签名证书。维护者更新 APK 时须使用同一专用签名密钥，密钥不进入仓库。
 
 正式版本由 GitHub Actions 构建，并执行前端交互、WebView2 窗口、ADB、Go 并发及版本一致性测试。
 
