@@ -209,7 +209,7 @@ func TestAutoBootPriorityAndFallback(t *testing.T) {
 			adb := func(state string, force bool) (bootStatus, error) {
 				order = append(order, "adb")
 				c, e := readBootConfig(state)
-				if e != nil || c.Method != "adb" || c.Enabled || !c.Fallback || !force {
+				if e != nil || c.Method != "adb" || c.Enabled || !c.Fallback || c.RootReason != mode || !force {
 					t.Fatal(c, e, force)
 				}
 				if mode == "both-fail" {

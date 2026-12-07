@@ -121,7 +121,7 @@ func androidUDPCommand(name string, args ...string) (string, error) {
 // No generic root RPC is exposed. Every root invocation is a fixed firewall
 // binary with a bounded argv; the platform su implementation controls consent.
 func udpSU() string {
-	for _, p := range []string{"/system/bin/su", "/system/xbin/su", "/sbin/su", "/debug_ramdisk/su", "/system_ext/bin/su", "/vendor/bin/su"} {
+	for _, p := range androidSUPaths {
 		if i, e := os.Stat(p); e == nil && i.Mode().IsRegular() && i.Mode().Perm()&0111 != 0 {
 			return p
 		}
@@ -137,38 +137,61 @@ func rootUDPCommand(name string, args ...string) (string, error) {
 	}
 	su := udpSU()
 	if su == "" {
-		return "", errors.New("当前 ADB Shell 未发现可用的 su；如已安装 Magisk，请检查设备是否实际 Root、ADB Shell 是否获得超级用户权限及 su 是否可见")
+		return "", errors.New("未发现 su；请检查设备 Root 与 Shell 授权")
+	}
+	return rootUDPCommandVia(su, "magisk", name, args...)
+}
+func rootUDPCommandVia(su, style, name string, args ...string) (string, error) {
+	if name != "iptables" && name != "ip6tables" {
+		return androidUDPCommand(name, args...)
 	}
 	for _, arg := range args {
 		if !udpArgRE.MatchString(arg) {
 			return "", errors.New("invalid firewall argument")
 		}
 	}
+	// Never try another privileged command after a write might have occurred.
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	out, e := exec.CommandContext(ctx, su, "-c", "/system/bin/"+name+" "+strings.Join(args, " ")).CombinedOutput()
-	if len(out) > 1<<20 {
-		return "", errors.New("防火墙输出过长")
-	}
-	if e != nil {
-		return "", fmt.Errorf("已有 Root 权限不可用：%s (%v)", strings.TrimSpace(string(out)), e)
-	}
-	return string(out), nil
+	return androidRootCommandContext(ctx, su, style, "/system/bin/"+name+" "+strings.Join(args, " "), "")
 }
 func udpRootEnabled(state string) bool {
 	b, e := os.ReadFile(filepath.Join(state, "udp-root.enabled"))
 	return e == nil && strings.TrimSpace(string(b)) == "1"
 }
 func udpRunnerFor(state string) udpRunner {
-	if udpRootEnabled(state) {
-		return rootUDPCommand
+	if !udpRootEnabled(state) {
+		return androidUDPCommand
 	}
-	return androidUDPCommand
+	b, _ := os.ReadFile(filepath.Join(state, "udp-root.path"))
+	parts := strings.Fields(string(b))
+	su, style := "", "magisk"
+	if len(parts) > 0 {
+		su = parts[0]
+	}
+	if len(parts) == 2 && parts[1] == "aosp" {
+		style = "aosp"
+	}
+	for _, p := range androidSUPaths {
+		if su == p {
+			return func(name string, args ...string) (string, error) { return rootUDPCommandVia(p, style, name, args...) }
+		}
+	}
+	return rootUDPCommand
 }
 func authorizeUDPRoot(state string) error {
-	if udpRootEnabled(state) {
-		return nil
+	paths := []string{}
+	for _, p := range androidSUPaths {
+		if i, e := os.Stat(p); e == nil && i.Mode().IsRegular() && i.Mode().Perm()&0111 != 0 {
+			paths = append(paths, p)
+		}
 	}
+	return authorizeUDPRootWith(state, paths, androidRootCommandContext)
+}
+
+type rootProbe func(context.Context, string, string, string, string) (string, error)
+
+func authorizeUDPRootWith(state string, paths []string, command rootProbe) error {
 	cfg, e := readUDPConfig(state)
 	if e != nil {
 		return e
@@ -176,12 +199,50 @@ func authorizeUDPRoot(state string) error {
 	if len(cfg.Targets) > 0 {
 		return errors.New("请先清除原有规则，再切换防火墙权限方式")
 	}
-	for _, family := range []string{"iptables", "ip6tables"} {
-		if _, _, e := udpRules(rootUDPCommand, family); e != nil {
-			return e
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+	defer cancel()
+	var reasons []string
+	for _, su := range paths {
+		if ctx.Err() != nil {
+			break
+		}
+		style := "magisk"
+		uid, e := command(ctx, su, style, "/system/bin/id -u", "")
+		// AOSP su uses a numeric UID and an explicit executable instead of -c.
+		// Try the alternate syntax only on option/argument errors, not a denial.
+		if e != nil {
+			msg := strings.ToLower(e.Error())
+			if strings.Contains(msg, "invalid uid") || strings.Contains(msg, "unknown option") || strings.Contains(msg, "invalid option") || strings.Contains(msg, "unrecognized option") {
+				style = "aosp"
+				uid, e = command(ctx, su, style, "/system/bin/id -u", "")
+			}
+		}
+		if e != nil || uid != "0" {
+			reasons = append(reasons, fmt.Sprintf("%s：Shell 未获得 UID 0 (%v, %s)", su, e, uid))
+			continue
+		}
+		run := func(name string, args ...string) (string, error) {
+			return command(ctx, su, style, "/system/bin/"+name+" "+strings.Join(args, " "), "")
+		}
+		ok := true
+		for _, family := range []string{"iptables", "ip6tables"} {
+			if _, _, e := udpRules(run, family); e != nil {
+				reasons = append(reasons, fmt.Sprintf("%s：已获得 Root，但 %s 不可读：%v", su, family, e))
+				ok = false
+				break
+			}
+		}
+		if ok {
+			if e := durableWrite(filepath.Join(state, "udp-root.path"), []byte(su+" "+style+"\n"), 0600); e != nil {
+				return e
+			}
+			return durableWrite(filepath.Join(state, "udp-root.enabled"), []byte("1\n"), 0600)
 		}
 	}
-	return durableWrite(filepath.Join(state, "udp-root.enabled"), []byte("1\n"), 0600)
+	if len(reasons) == 0 {
+		return errors.New("未发现可执行的 su；请检查设备实际 Root 与 Shell 权限")
+	}
+	return errors.New(strings.Join(reasons, "；"))
 }
 func revokeUDPRoot(state string) error {
 	// Clear managed rules first. Do not abandon rules that still need root.
@@ -189,6 +250,9 @@ func revokeUDPRoot(state string) error {
 		return e
 	}
 	if e := os.Remove(filepath.Join(state, "udp-root.enabled")); e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	if e := os.Remove(filepath.Join(state, "udp-root.path")); e != nil && !os.IsNotExist(e) {
 		return e
 	}
 	return syncDirectory(state)

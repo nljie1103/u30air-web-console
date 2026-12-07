@@ -376,8 +376,8 @@ func deployTransaction(state, stage string, req deploymentRequest, lock *os.File
 		if !releaseTagRe.MatchString("v" + req.Version) {
 			return errors.New("invalid candidate version")
 		}
-		if magiskBootTracked(state) && !bootMagiskVersionSupported(req.Version) {
-			return errors.New("请先在 Windows 管理器移除 Magisk 自启，再降级至旧版")
+		if (magiskBootTracked(state) && !bootMagiskVersionSupported(req.Version)) || (magiskLegacyHook(state) && !magiskLegacyVersionSupported(req.Version)) {
+			return errors.New("旧版不能安全处理已配置的 Root 自启脚本，请先卸载设备端服务再降级")
 		}
 		if !udpVersionSupported(req.Version) {
 			if _, e := os.Stat(filepath.Join(state, udpFile)); e == nil {

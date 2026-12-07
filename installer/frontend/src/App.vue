@@ -81,7 +81,7 @@ const installPassword = ref('')
 const installBoot = ref(false)
 const currentAuthEnabled = ref(true)
 const currentAuthKnown = ref(false)
-const bootState = ref<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean;pending?:boolean;installed?:boolean;method?:string;root_configured?:boolean;root_cleanup?:boolean;fallback?:boolean}|null>(null)
+const bootState = ref<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean;pending?:boolean;installed?:boolean;method?:string;root_configured?:boolean;root_cleanup?:boolean;fallback?:boolean;root_reason?:string}|null>(null)
 type UDPStatus = {supported:boolean;installed:boolean;reason:string;offload:string;root_available:boolean;root_enabled:boolean;interface:string;targets:{mac:string;interface:string;note?:string}[];peers:{ip:string;mac:string;interface:string}[];counts:Record<string,number>}
 const udpState = ref<UDPStatus|null>(null)
 const udpError = ref('')
@@ -464,7 +464,7 @@ function udpChange(action:string, mac='', note='') {
   const labels:Record<string,string>={'add':'限制指定客户端 UDP','remove':'恢复指定客户端 UDP','clear':'清除本项目全部 UDP 规则','apply':'重新应用 UDP 规则','root-enable':'授权已有 Root 管理防火墙','root-disable':'关闭 Root 管理并清除规则'}
   openDialog({serial,title:labels[action],description:action==='add'?'仅阻断该 MAC 在指定局域网接口转发的 UDP（IPv4/IPv6）。可能影响外部 DNS、游戏和音视频，不能保证 WebRTC 完全不泄露。'+mac:action==='root-enable'?'仅使用设备已有的 su 授权，可能需要在设备上确认。不会自动 Root、关闭系统加速或修改系统分区。':'只操作本项目规则，不会修改其他防火墙策略。',confirmText:'确认设置',onConfirm:async()=>{
     ++udpGeneration
-    await work('正在修改设备 UDP 规则…',()=>invoke<UDPStatus>('configure_udp',serial,action,mac,note),result=>{
+    await work('正在修改设备 UDP 规则…',async()=>{try{return await invoke<UDPStatus>('configure_udp',serial,action,mac,note)}catch(cause){if(serial===selected.value&&epoch===deviceEpoch)udpError.value=String(cause instanceof Error?cause.message:cause);throw cause}},result=>{
       if(serial===selected.value&&epoch===deviceEpoch){udpState.value=result;udpError.value='';udpMAC.value='';udpNote.value=''}
       showToast('设备规则操作完成，请检查规则状态及实际客户端流量','info')
     })
@@ -474,7 +474,7 @@ async function loadBoot() {
   if (!selected.value || !installed.value || preview) return
   const serial=selected.value, epoch=deviceEpoch, generation=++bootGeneration
   try {
-    const result=await invoke<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean;pending?:boolean;installed?:boolean;method?:string;root_configured?:boolean;root_cleanup?:boolean;fallback?:boolean}>('read_boot',serial)
+    const result=await invoke<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean;pending?:boolean;installed?:boolean;method?:string;root_configured?:boolean;root_cleanup?:boolean;fallback?:boolean;root_reason?:string}>('read_boot',serial)
     if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) { bootState.value=result; bootError.value='' }
   } catch (cause) {
     if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) { bootState.value=null; bootError.value=String(cause instanceof Error ? cause.message : cause) }
@@ -1217,7 +1217,8 @@ watch(showSystem, () => {
                 <p class="field-help">{{ !bootState ? (bootError ? '读取自启状态失败：' + bootError : '未能读取自启状态，请升级设备服务或刷新。') : bootState.pending ? '正在自动检测本机 ADB；如系统要求，请确认授权。' : bootState.prepared ? (bootState.restored ? '本次开机已有恢复成功记录。' : bootState.method==='magisk'?'Magisk 配置已记录；实际自启效果需重启验证。':'辅助组件已连接；实际自启效果需重启验证。') : bootState.method==='magisk'?'自启配置未就绪，请重试。':'尚未完成辅助组件授权。' }}</p>
                 <p v-if="bootState && (bootState.enabled || bootState.pending)" class="field-help">当前方式：{{bootState.method==='magisk'?'Root 自启（无需辅助 APK）':'普通 ADB 自启'}}</p>
                 <p v-if="bootState?.fallback && (bootState.enabled || bootState.pending)" class="field-help">Root 不可用或不支持，已自动采用普通自启。</p>
-                <button v-if="bootState && (bootState.pending || (bootState.enabled && !bootState.prepared))" class="btn btn-outline full-button" :disabled="!selectedReady || !!loading" @click="prepareBoot">重试自启设置</button>
+                <p v-if="bootState?.fallback && bootState.root_reason" class="field-help network-warn">{{bootState.root_reason}}</p>
+                <button v-if="bootState && (bootState.pending || (bootState.enabled && (!bootState.prepared || bootState.fallback)))" class="btn btn-outline full-button" :disabled="!selectedReady || !!loading" @click="prepareBoot">重试自启设置</button>
                 <button class="btn btn-outline full-button" :disabled="!selectedReady || !!loading" @click="loadBoot">刷新自启状态</button>
               </div>
               <div v-if="installed" v-show="deployTab==='network'" class="auth-existing">
@@ -1228,7 +1229,7 @@ watch(showSystem, () => {
                 <p v-if="udpError" class="field-help network-warn">{{ udpError }}</p>
                 <template v-if="udpState">
                   <p class="field-help">{{ udpState.reason }}</p><p class="field-help">{{ udpState.offload }}</p>
-                  <button v-if="!udpState.root_enabled && !udpState.supported" class="btn btn-outline full-button" :disabled="!!loading" @click="udpChange('root-enable')">授权已有 Root</button>
+                  <button v-if="!udpState.supported && (!udpState.root_enabled || !udpState.targets.length)" class="btn btn-outline full-button" :disabled="!!loading" @click="udpChange('root-enable')">授权已有 Root</button>
                   <p v-if="!udpState.root_enabled && !udpState.supported && !udpState.root_available" class="field-help">当前未检测到 su。如果设备已 Root，可尝试授权；如仍失败，请检查 Magisk 的 ADB Shell 超级用户权限。</p>
                   <button v-if="udpState.root_enabled" class="btn btn-outline full-button" :disabled="!!loading" @click="udpChange('root-disable')">关闭 Root 管理并清除规则</button>
                   <template v-if="udpState.supported">

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -365,5 +366,54 @@ func TestUDPPasswordFreeRealHandler(t *testing.T) {
 	}
 	if f.mutations != 4 {
 		t.Fatal(f.mutations)
+	}
+}
+
+func TestUDPRootProbeSelectsWorkingSUWithoutWrites(t *testing.T) {
+	state := t.TempDir()
+	first, second := "/system/bin/su", "/system/xbin/su"
+	n := 0
+	run := func(ctx context.Context, su, style, command, input string) (string, error) {
+		n++
+		if input != "" {
+			t.Fatal("unexpected input")
+		}
+		if su == first {
+			return "", errors.New("permission denied")
+		}
+		if command == "/system/bin/id -u" {
+			if style == "magisk" {
+				return "", errors.New("invalid uid/gid -c")
+			}
+			if style == "aosp" {
+				return "0", nil
+			}
+		}
+		if style != "aosp" || !strings.HasSuffix(command, " -w 2 -S FORWARD") {
+			t.Fatal(su, style, command)
+		}
+		return "-P FORWARD ACCEPT\n", nil
+	}
+	if e := authorizeUDPRootWith(state, []string{first, second}, run); e != nil {
+		t.Fatal(e)
+	}
+	if n != 5 || !udpRootEnabled(state) {
+		t.Fatal(n)
+	}
+	b, e := os.ReadFile(filepath.Join(state, "udp-root.path"))
+	if e != nil || string(b) != second+" aosp\n" {
+		t.Fatal(string(b), e)
+	}
+}
+func TestUDPRootProbeDistinguishesKernelFailure(t *testing.T) {
+	state := t.TempDir()
+	e := authorizeUDPRootWith(state, []string{"/system/bin/su"}, func(ctx context.Context, su, style, command, input string) (string, error) {
+		if strings.HasSuffix(command, "id -u") {
+			return "0", nil
+		}
+		return "", errors.New("Operation not permitted")
+	})
+	if e == nil || !strings.Contains(e.Error(), "已获得 Root") || udpRootEnabled(state) {
+		t.Fatal(e)
 	}
 }

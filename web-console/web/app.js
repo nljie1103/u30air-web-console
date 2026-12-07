@@ -201,7 +201,8 @@ if(login){
   bootToggle.disabled=bootBusy;
   byId('bootMode').textContent=state.pending?'等待首次连接检测':state.enabled?(state.prepared?(state.restored?'本次开机恢复成功':'已设置 · 待重启验证'):'已设置 · 启动组件未就绪'):'已关闭';
   byId('bootMethod').textContent=state.enabled||state.pending?'当前方式：'+(state.method==='magisk'?'Root 自启（无需辅助 APK）':'普通 ADB 自启'):'自动选择启动方式';
-  byId('bootRetry').hidden=!(state.pending||(state.enabled&&!state.prepared));
+  byId('bootRootReason').textContent=state.fallback&&state.root_reason?state.root_reason:'';
+  byId('bootRetry').hidden=!(state.pending||(state.enabled&&(!state.prepared||state.fallback)));
   byId('bootRetry').disabled=bootBusy;
   byId('bootHint').textContent=state.pending?'正在自动检测本机 ADB；如系统要求，请确认授权。':state.enabled&&!state.prepared?'自启配置未就绪，请重试。':state.method==='magisk'&&state.enabled?'Root 自启配置已记录；实际效果需重启验证。':state.fallback&&state.enabled?'Root 不可用或不支持，已自动采用普通自启；实际效果需重启验证。':'自动检测设备支持的启动方式。';
 
@@ -212,11 +213,30 @@ if(login){
   try{const state=await api('/api/boot/config');if(gen===bootGeneration&&!bootBusy)renderBoot(state)}
   catch(e){if(gen===bootGeneration&&!bootBusy){bootState=null;bootToggle.disabled=true;byId('bootMode').textContent='读取失败';byId('bootHint').textContent=String(e.message||e)}}
  }
+ const bootDialog=byId('bootDialog');
+ function confirmBoot(){
+  return new Promise(resolve=>{
+   bootDialog.returnValue='cancel';
+   bootDialog.addEventListener('close',()=>resolve(bootDialog.returnValue==='enable'),{once:true});
+   bootDialog.showModal();
+  });
+ }
  async function changeBootMode(enabled){
   if(!bootState||bootBusy)return;
-  if(enabled&&!confirm('确认开启设备自启？程序将自动选择已有 Root 或普通 ADB。')){renderBoot(bootState);return}
   bootBusy=true;++bootGeneration;bootToggle.disabled=true;
-  try{const result=await api('/api/boot/config','POST',{enabled});renderBoot(result);if(result.pending)document.querySelector('.view-nav button[data-view=desktop]').click();toast(result.pending?'等待完成本机连接检测':enabled?'已保存自启设置，实际效果需重启验证':'已关闭开机自启')}
+  if(enabled){
+   bootToggle.checked=Boolean(bootState.enabled||bootState.pending);
+   if(!await confirmBoot()){bootBusy=false;renderBoot(bootState);return}
+  }
+  byId('bootMode').textContent=enabled?'正在检测 Root / ADB…':'正在关闭…';
+  byId('bootRetry').disabled=true;
+  try{
+   const result=await api('/api/boot/config','POST',{enabled});
+   renderBoot(result);
+   // Keep the status visible instead of automatically hiding the settings panel.
+   // Users can open the remote desktop themselves if Android requests consent.
+   toast(result.pending?'正在检测本机 ADB；如系统要求，请在设备桌面确认授权':enabled?'已保存自启设置，实际效果需重启验证':'已关闭开机自启');
+  }
   catch(e){toast(e.message)}
   finally{bootBusy=false;await refreshBoot()}
  }

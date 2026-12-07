@@ -60,7 +60,7 @@ const server = createServer(async (req, res) => {
   }
   if (path.pathname === '/assets/app.js') return respond(200, readFileSync(join(root, 'app.js')), 'text/javascript');
   if (path.pathname === '/') return respond(200, readFileSync(join(root, 'index.html')), 'text/html');
-  if (path.pathname === '/api/status') return respond(200, { version: '3.0.7', manufacturer: 'ZTE', model: 'U30 Air', android: '13', abi: 'arm64-v8a' });
+  if (path.pathname === '/api/status') return respond(200, { version: '3.0.8', manufacturer: 'ZTE', model: 'U30 Air', android: '13', abi: 'arm64-v8a' });
   if (path.pathname === '/api/metrics') return respond(200, {
     cpuPercent: 28.5, cpuCores: 8,
     memoryTotal: 4294967296, memoryUsed: 2147483648,
@@ -151,6 +151,7 @@ try {
   assert(calls.some(c => c.action === 'wake'));
   assert(calls.some(c => c.action === 'screenoff'));
   for(const dir of ['up','down','left','right']){
+    await page.waitForFunction(()=>{const img=document.querySelector('#screen');return img.complete&&img.naturalWidth>0&&img.naturalHeight>0});
     const swipeResponse=page.waitForResponse(r=>r.url().endsWith('/api/control')&&r.request().postDataJSON().action==='swipe');
     await page.locator('button[data-swipe="'+dir+'"]').click();
     await swipeResponse;
@@ -203,11 +204,11 @@ try {
   await view('settings');
   await page.locator('#bootMode').getByText('已关闭').waitFor();
   assert(!(await page.locator('#bootToggle').isDisabled()));
-  page.once('dialog',d=>d.accept());
-  await page.locator('#bootToggle').check();
-  await view('settings');
+  await page.locator('#bootToggle').click();
+  await page.getByRole('dialog',{name:'启用设备开机自启'}).getByRole('button',{name:'确认开启'}).click();
   await page.locator('#bootMode').getByText('等待首次连接检测').waitFor();
   assert(!bootState.enabled&&bootState.pending);
+  assert(await page.locator('#bootPanel').isVisible());
   bootState.prepared=true;bootState.enabled=true;bootState.pending=false;
   await page.locator('#bootRefresh').click();
   await page.waitForFunction(()=>document.querySelector('#bootMode')?.textContent.includes('待重启验证'));
@@ -218,8 +219,12 @@ try {
   console.log('PASS web boot toggle, setup gating and honest pending status');
   assert.equal(await page.locator('#bootMagisk').count(),0);
   bootState.rootAvailable=true;bootState.prepared=false;
-  page.once('dialog',d=>d.accept());
-  await page.locator('#bootToggle').check();
+  await page.locator('#bootToggle').click();
+  await page.getByRole('dialog',{name:'启用设备开机自启'}).getByRole('button',{name:'取消'}).click();
+  await page.waitForFunction(()=>!document.querySelector('#bootToggle').disabled);
+  assert(!(await page.locator('#bootToggle').isChecked()));
+  await page.locator('#bootToggle').click();
+  await page.getByRole('dialog',{name:'启用设备开机自启'}).getByRole('button',{name:'确认开启'}).click();
   await page.locator('#bootMethod').getByText('当前方式：Root 自启（无需辅助 APK）').waitFor();
   assert(calls.filter(c=>c.action==='boot-config').every(c=>!Object.hasOwn(c,'method')));
   await page.locator('#bootToggle').uncheck();

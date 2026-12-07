@@ -71,3 +71,33 @@ func TestPackageInstallCancellationDoesNotHangOnWrapper(t *testing.T) {
 		t.Fatal("pm cancellation hung")
 	}
 }
+
+func TestLegacyMagiskHookRetainsPrivilegeGuard(t *testing.T) {
+	hook := magiskHookVariant("/system/bin/su", "v1-legacy")
+	if strings.Contains(hook, " -d ") || !strings.Contains(hook, "-Z u:r:shell:s0") {
+		t.Fatal("legacy syntax mismatch")
+	}
+	for _, needle := range []string{"CapEff:", "CapPrm:", "CapInh:", "CapAmb:", "id -u", "id -g", "-boot-action magisk-run"} {
+		if !strings.Contains(hook, needle) {
+			t.Fatal(needle)
+		}
+	}
+	cmd := exec.Command("sh", "-n")
+	cmd.Stdin = strings.NewReader(hook)
+	if b, e := cmd.CombinedOutput(); e != nil {
+		t.Fatal(string(b), e)
+	}
+	state := t.TempDir()
+	if e := os.WriteFile(filepath.Join(state, magiskIntent), []byte("v1-legacy\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if !magiskLegacyHook(state) || magiskLegacyVersionSupported("3.0.7") || !magiskLegacyVersionSupported("3.0.8") {
+		t.Fatal("legacy downgrade protection")
+	}
+	if e := os.WriteFile(filepath.Join(state, magiskMarker), []byte("v1-legacy\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if !magiskBootConfigured(state) {
+		t.Fatal("legacy hook not recognized")
+	}
+}

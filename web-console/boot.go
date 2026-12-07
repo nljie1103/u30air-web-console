@@ -21,6 +21,7 @@ const bootPackage = "org.jiuliu.awd.boot"
 var bundledBootAPK []byte
 
 type bootConfig struct {
+	RootReason    string `json:"root_reason,omitempty"`
 	Fallback      bool   `json:"fallback,omitempty"`
 	Method        string `json:"method,omitempty"`
 	Enabled       bool   `json:"enabled"`
@@ -29,6 +30,7 @@ type bootConfig struct {
 	EnabledBootID string `json:"enabled_boot_id,omitempty"`
 }
 type bootStatus struct {
+	RootReason     string `json:"root_reason,omitempty"`
 	Fallback       bool   `json:"fallback"`
 	Method         string `json:"method"`
 	RootCleanup    bool   `json:"root_cleanup"`
@@ -125,7 +127,7 @@ func getBootStatus(state string) (bootStatus, error) {
 		return bootStatus{}, err
 	}
 	rootConfigured := magiskBootConfigured(state)
-	status := bootStatus{Fallback: c.Fallback, Method: c.Method, RootConfigured: rootConfigured, RootCleanup: magiskBootTracked(state), Enabled: c.Enabled, Pending: c.Pending, Installed: bootPackagePath() != "", Prepared: bootPrepared(state), Address: c.Address}
+	status := bootStatus{RootReason: c.RootReason, Fallback: c.Fallback, Method: c.Method, RootConfigured: rootConfigured, RootCleanup: magiskBootTracked(state), Enabled: c.Enabled, Pending: c.Pending, Installed: bootPackagePath() != "", Prepared: bootPrepared(state), Address: c.Address}
 	if c.Method == "magisk" {
 		status.Prepared = rootConfigured
 	}
@@ -245,6 +247,10 @@ func autoBootEnableWith(state string, force bool, root func(string) (bootStatus,
 		next := old
 		next.Method = "adb"
 		next.Fallback = true
+		next.RootReason = rootErr.Error()
+		if len(next.RootReason) > 1024 {
+			next.RootReason = next.RootReason[:1024]
+		}
 		if old.Method != "adb" {
 			next.Enabled = false
 			next.Pending = false
