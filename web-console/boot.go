@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ const bootPackage = "org.jiuliu.awd.boot"
 var bundledBootAPK []byte
 
 type bootConfig struct {
+	Fallback      bool   `json:"fallback,omitempty"`
 	Method        string `json:"method,omitempty"`
 	Enabled       bool   `json:"enabled"`
 	Address       string `json:"address"`
@@ -27,6 +29,7 @@ type bootConfig struct {
 	EnabledBootID string `json:"enabled_boot_id,omitempty"`
 }
 type bootStatus struct {
+	Fallback       bool   `json:"fallback"`
 	Method         string `json:"method"`
 	RootCleanup    bool   `json:"root_cleanup"`
 	RootConfigured bool   `json:"root_configured"`
@@ -122,7 +125,7 @@ func getBootStatus(state string) (bootStatus, error) {
 		return bootStatus{}, err
 	}
 	rootConfigured := magiskBootConfigured(state)
-	status := bootStatus{Method: c.Method, RootConfigured: rootConfigured, RootCleanup: magiskBootTracked(state), Enabled: c.Enabled, Pending: c.Pending, Installed: bootPackagePath() != "", Prepared: bootPrepared(state), Address: c.Address}
+	status := bootStatus{Fallback: c.Fallback, Method: c.Method, RootConfigured: rootConfigured, RootCleanup: magiskBootTracked(state), Enabled: c.Enabled, Pending: c.Pending, Installed: bootPackagePath() != "", Prepared: bootPrepared(state), Address: c.Address}
 	if c.Method == "magisk" {
 		status.Prepared = rootConfigured
 	}
@@ -206,7 +209,61 @@ func ensureBootCompanion(state string) error {
 // Record a device-owner enable request before opening the companion. The
 // actual authorized local connection fulfills the pending request.
 func requestBootEnable(state string) (bootStatus, error) {
-	return requestBootEnableWithProbe(state, false)
+	return autoBootEnable(state, false)
+}
+
+// Both entry points use the same policy. Only an explicit enable/retry
+// requests existing root access. Passive status and startup never do so.
+func autoBootEnable(state string, force bool) (bootStatus, error) {
+	return autoBootEnableWith(state, force, enableMagiskBoot, requestBootEnableWithProbe)
+}
+func autoBootEnableWith(state string, force bool, root func(string) (bootStatus, error), adb func(string, bool) (bootStatus, error)) (bootStatus, error) {
+	old, e := readBootConfig(state)
+	if e != nil {
+		return bootStatus{}, e
+	}
+	path := filepath.Join(state, "boot.json")
+	original, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return bootStatus{}, readErr
+	}
+	restoreConfig := func() error {
+		if os.IsNotExist(readErr) {
+			if e := os.Remove(path); e != nil && !os.IsNotExist(e) {
+				return e
+			}
+			return syncDirectory(state)
+		}
+		return durableWrite(path, original, 0600)
+	}
+	if result, rootErr := root(state); rootErr == nil {
+		return result, nil
+	} else {
+		log.Printf("Root 自启未能使用，尝试普通自启：%v", rootErr)
+		// A partially created hook is tracked by its intent and remains inert
+		// in ADB mode. Restore the previous configuration if fallback fails.
+		next := old
+		next.Method = "adb"
+		next.Fallback = true
+		if old.Method != "adb" {
+			next.Enabled = false
+			next.Pending = false
+		}
+		if e = writeBootConfig(state, next); e != nil {
+			if restore := restoreConfig(); restore != nil {
+				return bootStatus{}, fmt.Errorf("%v; restore: %v", e, restore)
+			}
+			return bootStatus{}, e
+		}
+		result, adbErr := adb(state, force)
+		if adbErr == nil {
+			return result, nil
+		}
+		if restore := restoreConfig(); restore != nil {
+			return bootStatus{}, fmt.Errorf("Root 自启不可用：%v；ADB 自启失败：%v；恢复设置失败：%v", rootErr, adbErr, restore)
+		}
+		return bootStatus{}, fmt.Errorf("Root 自启不可用：%v；ADB 自启失败：%v", rootErr, adbErr)
+	}
 }
 func requestBootEnableWithProbe(state string, force bool) (bootStatus, error) {
 	c, e := readBootConfig(state)
@@ -219,7 +276,7 @@ func requestBootEnableWithProbe(state string, force bool) (bootStatus, error) {
 	if e := ensureBootCompanion(state); e != nil {
 		return bootStatus{}, e
 	}
-	if bootPrepared(state) && !force {
+	if bootPrepared(state) && !force && !c.Pending {
 		return setBootConfig(state, true)
 	}
 	previous := c
@@ -239,39 +296,13 @@ func requestBootEnableWithProbe(state string, force bool) (bootStatus, error) {
 	return getBootStatus(state)
 }
 
-// First Magisk enrollment is an explicit local manager action. The web
-// can select an already enrolled method but cannot grant new root access.
+// Older v3.0.6 clients may still submit a method. Accept known values for
+// compatibility, but use automatic selection instead of honoring a preference.
 func requestBootMethod(state, method string) (bootStatus, error) {
-	if method == "" {
-		return requestBootEnable(state)
-	}
-	if method != "adb" && method != "magisk" {
+	if method != "" && method != "adb" && method != "magisk" {
 		return bootStatus{}, errors.New("未知自启方式")
 	}
-	old, e := readBootConfig(state)
-	if e != nil {
-		return bootStatus{}, e
-	}
-	if method == "magisk" && !magiskBootConfigured(state) {
-		return bootStatus{}, errors.New("请先在 Windows 管理器授权并配置 Magisk 自启")
-	}
-	if old.Method == method {
-		return requestBootEnable(state)
-	}
-	next := old
-	next.Method = method
-	next.Enabled = false
-	next.Pending = false
-	if e = writeBootConfig(state, next); e != nil {
-		return bootStatus{}, e
-	}
-	status, e := requestBootEnable(state)
-	if e != nil {
-		if restore := writeBootConfig(state, old); restore != nil {
-			return status, fmt.Errorf("%v; restore: %v", e, restore)
-		}
-	}
-	return status, e
+	return requestBootEnable(state)
 }
 
 // Update an installed companion after the daemon has passed readiness.
@@ -312,7 +343,7 @@ func refreshBootCompanionAfterReady(state string) error {
 			return nil
 		}
 		if cfg.Enabled || cfg.Pending {
-			_, e = requestBootEnable(state)
+			_, e = requestBootEnableWithProbe(state, false)
 			return e
 		}
 		return ensureBootCompanion(state)
@@ -366,9 +397,9 @@ func runBootAction(state, action string) (any, error) {
 	case "enable":
 		return requestBootEnable(state)
 	case "recheck":
-		return requestBootEnableWithProbe(state, true)
+		return autoBootEnable(state, true)
 	case "magisk-enable":
-		return enableMagiskBoot(state)
+		return requestBootEnable(state)
 	case "magisk-remove":
 		return removeMagiskBoot(state)
 	case "adb-enable":

@@ -335,7 +335,7 @@ class DesktopBridge:
 
     def _boot_action(self, serial: str, action: str) -> dict:
         from adb_client import DATA_DIR
-        result = json.loads(self._ready(serial).shell(serial, DATA_DIR + "/current", "-boot-action", action, timeout=100 if action.startswith("magisk-") else 60))
+        result = json.loads(self._ready(serial).shell(serial, DATA_DIR + "/current", "-boot-action", action, timeout=100 if action != "status" else 60))
         if not isinstance(result, dict) or type(result.get("enabled")) is not bool or type(result.get("prepared")) is not bool:
             raise ValueError("设备自启状态无效")
         return result
@@ -353,7 +353,7 @@ class DesktopBridge:
                 raise ValueError("无效移除操作")
             action = "magisk-remove"
         elif enabled and method:
-            action = "magisk-enable" if method == "magisk" else "adb-enable"
+            action = "enable"
         else:
             action = "enable" if enabled else "disable"
         return self._execute("设置设备开机自启 · " + serial,

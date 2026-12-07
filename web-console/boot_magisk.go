@@ -79,9 +79,10 @@ func magiskBootTracked(state string) bool {
 	}
 	return false
 }
-func magiskSU() (string, error) {
+func magiskSU() (string, error) { return magiskSUContext(context.Background()) }
+func magiskSUContext(parent context.Context) (string, error) {
 	for _, p := range []string{"/system/bin/su", "/system/xbin/su", "/sbin/su", "/debug_ramdisk/su", "/system_ext/bin/su", "/vendor/bin/su"} {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 		b, e := exec.CommandContext(ctx, p, "-v").Output()
 		cancel()
 		if e == nil && strings.Contains(strings.ToUpper(string(b)), "MAGISK") {
@@ -91,7 +92,10 @@ func magiskSU() (string, error) {
 	return "", errors.New("未发现可用的 MagiskSU；请确认设备已 Root 且允许 ADB Shell 授权")
 }
 func magiskRootCommand(su, command, input string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	return magiskRootCommandContext(context.Background(), su, command, input)
+}
+func magiskRootCommandContext(parent context.Context, su, command, input string) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, su, "-c", command)
 	cmd.Stdin = strings.NewReader(input)
@@ -125,7 +129,7 @@ for dir in /data/adb /data/adb/service.d; do
 done
 `
 
-func installMagiskHook(su string) error {
+func installMagiskHook(ctx context.Context, su string) error {
 	// Existing foreign files or symlinks are never overwritten. Compare a
 	// previously installed hook byte-for-byte before reusing it.
 	cmd := magiskDirectoryGuard + `
@@ -144,7 +148,7 @@ fi
 sync
 printf 'AWD_HOOK_OK'
 `
-	out, e := magiskRootCommand(su, cmd, magiskHookContents(su))
+	out, e := magiskRootCommandContext(ctx, su, cmd, magiskHookContents(su))
 	if e != nil {
 		return e
 	}
@@ -184,13 +188,15 @@ func enableMagiskBoot(state string) (bootStatus, error) {
 	if e != nil {
 		return bootStatus{}, e
 	}
-	su, e := magiskSU()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	su, e := magiskSUContext(ctx)
 	if e != nil {
 		return bootStatus{}, e
 	}
 	// Execute only a fixed privilege check under the reduced identity, then
 	// verify that this shell can read the actual installed service.
-	out, e := magiskRootCommand(su, magiskShellCommand(su, shellGuard+"\nexec "+magiskState+"/current -boot-action magisk-probe"), "")
+	out, e := magiskRootCommandContext(ctx, su, magiskShellCommand(su, shellGuard+"\nexec "+magiskState+"/current -boot-action magisk-probe"), "")
 	if e != nil {
 		return bootStatus{}, e
 	}
@@ -200,7 +206,7 @@ func enableMagiskBoot(state string) (bootStatus, error) {
 	if e = durableWrite(filepath.Join(state, magiskIntent), []byte("v1\n"), 0600); e != nil {
 		return bootStatus{}, e
 	}
-	if e = installMagiskHook(su); e != nil {
+	if e = installMagiskHook(ctx, su); e != nil {
 		return bootStatus{}, e
 	}
 	if e = durableWrite(filepath.Join(state, magiskMarker), []byte("v1\n"), 0600); e != nil {
@@ -215,6 +221,7 @@ func enableMagiskBoot(state string) (bootStatus, error) {
 	}
 	next := old
 	next.Method = "magisk"
+	next.Fallback = false
 	next.Enabled = false
 	next.Pending = false
 	if e = writeBootConfig(state, next); e != nil {

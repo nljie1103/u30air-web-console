@@ -22,7 +22,7 @@ class TestDesktopBridge(unittest.TestCase):
 
     def test_version_and_config(self):
         env = self.bridge.environment()
-        self.assertEqual(env["version"], "3.0.6")
+        self.assertEqual(env["version"], "3.0.7")
         self.assertIn("adb_found", env)
         self.assertTrue(Path(self.bridge.settings_file).parent.is_dir())
 
@@ -88,14 +88,14 @@ class TestDesktopBridge(unittest.TestCase):
         with patch.object(self.bridge,"_ready",return_value=device):
             self.assertTrue(self.bridge.read_boot("A")["enabled"])
             self.assertTrue(self.bridge.configure_boot("A",True)["enabled"])
-            device.shell.assert_called_with("A",DATA_DIR+"/current","-boot-action","enable",timeout=60)
+            device.shell.assert_called_with("A",DATA_DIR+"/current","-boot-action","enable",timeout=100)
             with self.assertRaises(ValueError):
                 self.bridge.configure_boot("A","false")
             device.shell.return_value='{"enabled":false,"prepared":true}'
             self.assertFalse(self.bridge.configure_boot("B",False)["enabled"])
-            device.shell.assert_called_with("B",DATA_DIR+"/current","-boot-action","disable",timeout=60)
+            device.shell.assert_called_with("B",DATA_DIR+"/current","-boot-action","disable",timeout=100)
             self.bridge.configure_boot("B",True,"magisk")
-            device.shell.assert_called_with("B",DATA_DIR+"/current","-boot-action","magisk-enable",timeout=100)
+            device.shell.assert_called_with("B",DATA_DIR+"/current","-boot-action","enable",timeout=100)
             self.bridge.configure_boot("B",False,"magisk-remove")
             device.shell.assert_called_with("B",DATA_DIR+"/current","-boot-action","magisk-remove",timeout=100)
             with self.assertRaises(ValueError):

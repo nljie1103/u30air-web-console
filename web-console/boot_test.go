@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,7 +141,7 @@ func TestBootMethodLegacyAndUnenrolledMagisk(t *testing.T) {
 	}
 	original, _ := os.ReadFile(filepath.Join(state, "boot.json"))
 	if _, e = requestBootMethod(state, "magisk"); e == nil {
-		t.Fatal("web can enroll root hook")
+		t.Fatal("unsupported host should reject both methods")
 	}
 	if _, e = requestBootMethod(state, "anything"); e == nil {
 		t.Fatal("unknown mode accepted")
@@ -181,5 +182,65 @@ func TestBootWrongMethodDoesNotLaunch(t *testing.T) {
 		if e != nil || got.(map[string]string)["result"] != "disabled" {
 			t.Fatal(got, e)
 		}
+	}
+}
+
+func TestAutoBootPriorityAndFallback(t *testing.T) {
+	for _, mode := range []string{"root", "no-root", "denied", "both-fail"} {
+		t.Run(mode, func(t *testing.T) {
+			state := t.TempDir()
+			old := bootConfig{Method: "magisk", Enabled: true, Address: "192.168.0.1:8765"}
+			if e := writeBootConfig(state, old); e != nil {
+				t.Fatal(e)
+			}
+			before, _ := os.ReadFile(filepath.Join(state, "boot.json"))
+			order := []string{}
+			root := func(state string) (bootStatus, error) {
+				order = append(order, "root")
+				if mode == "root" {
+					return bootStatus{Method: "magisk", Enabled: true, Prepared: true}, nil
+				}
+				// Simulate a failed root transaction that left partial configuration.
+				if e := writeBootConfig(state, bootConfig{Method: "magisk"}); e != nil {
+					t.Fatal(e)
+				}
+				return bootStatus{}, errors.New(mode)
+			}
+			adb := func(state string, force bool) (bootStatus, error) {
+				order = append(order, "adb")
+				c, e := readBootConfig(state)
+				if e != nil || c.Method != "adb" || c.Enabled || !c.Fallback || !force {
+					t.Fatal(c, e, force)
+				}
+				if mode == "both-fail" {
+					return bootStatus{}, errors.New("ADB unavailable")
+				}
+				c.Pending = true
+				if e = writeBootConfig(state, c); e != nil {
+					t.Fatal(e)
+				}
+				return bootStatus{Method: "adb", Pending: true, Fallback: true}, nil
+			}
+			got, e := autoBootEnableWith(state, true, root, adb)
+			if mode == "root" {
+				if e != nil || got.Method != "magisk" || len(order) != 1 {
+					t.Fatal(got, e, order)
+				}
+				return
+			}
+			if strings.Join(order, ",") != "root,adb" {
+				t.Fatal(order)
+			}
+			if mode == "both-fail" {
+				after, _ := os.ReadFile(filepath.Join(state, "boot.json"))
+				if e == nil || string(before) != string(after) {
+					t.Fatal(e, string(after))
+				}
+				return
+			}
+			if e != nil || got.Method != "adb" || !got.Pending || !got.Fallback || got.Enabled {
+				t.Fatal(got, e)
+			}
+		})
 	}
 }

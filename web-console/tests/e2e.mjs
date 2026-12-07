@@ -45,7 +45,7 @@ const server = createServer(async (req, res) => {
     return respond(200,udpState);
   }
   if (path.pathname === '/api/boot/config') {
-    if(req.method==='POST'){let body='';for await(const c of req)body+=c;const config=JSON.parse(body);calls.push({action:'boot-config',...config});if(config.method)bootState.method=config.method;bootState.pending=config.enabled&&!bootState.prepared;bootState.enabled=config.enabled&&bootState.prepared;}
+    if(req.method==='POST'){let body='';for await(const c of req)body+=c;const config=JSON.parse(body);calls.push({action:'boot-config',...config});if(config.enabled){bootState.method=bootState.rootAvailable?"magisk":"adb";bootState.fallback=!bootState.rootAvailable;if(bootState.rootAvailable)bootState.prepared=true;}bootState.pending=config.enabled&&!bootState.prepared;bootState.enabled=config.enabled&&bootState.prepared;}
     return respond(200,bootState);
   }
   if (path.pathname === '/api/apk/config') {
@@ -60,7 +60,7 @@ const server = createServer(async (req, res) => {
   }
   if (path.pathname === '/assets/app.js') return respond(200, readFileSync(join(root, 'app.js')), 'text/javascript');
   if (path.pathname === '/') return respond(200, readFileSync(join(root, 'index.html')), 'text/html');
-  if (path.pathname === '/api/status') return respond(200, { version: '3.0.6', manufacturer: 'ZTE', model: 'U30 Air', android: '13', abi: 'arm64-v8a' });
+  if (path.pathname === '/api/status') return respond(200, { version: '3.0.7', manufacturer: 'ZTE', model: 'U30 Air', android: '13', abi: 'arm64-v8a' });
   if (path.pathname === '/api/metrics') return respond(200, {
     cpuPercent: 28.5, cpuCores: 8,
     memoryTotal: 4294967296, memoryUsed: 2147483648,
@@ -216,16 +216,15 @@ try {
   await page.locator('#bootMode').getByText('已关闭').waitFor();
   assert(calls.some(c=>c.action==='boot-config'&&c.enabled===false));
   console.log('PASS web boot toggle, setup gating and honest pending status');
-  bootState.root_configured=true;bootState.method='adb';
-  await page.locator('#bootRefresh').click();
-  await page.locator('#bootMagisk').waitFor();
+  assert.equal(await page.locator('#bootMagisk').count(),0);
+  bootState.rootAvailable=true;bootState.prepared=false;
   page.once('dialog',d=>d.accept());
-  await page.locator('#bootMagisk').click();
-  await page.locator('#bootMethod').getByText('当前方式：Magisk（无需辅助 APK 或本机 ADB）').waitFor();
-  assert(calls.some(c=>c.action==='boot-config'&&c.method==='magisk'&&c.enabled===true));
+  await page.locator('#bootToggle').check();
+  await page.locator('#bootMethod').getByText('当前方式：Root 自启（无需辅助 APK）').waitFor();
+  assert(calls.filter(c=>c.action==='boot-config').every(c=>!Object.hasOwn(c,'method')));
   await page.locator('#bootToggle').uncheck();
   await page.locator('#bootMode').getByText('已关闭').waitFor();
-  console.log('PASS web selects an already-configured Magisk method');
+  console.log('PASS web unified automatic Root/ADB toggle');
 
   await view('network');
   assert(!(await page.locator('#udpActions').isVisible()));
