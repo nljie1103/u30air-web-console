@@ -84,10 +84,38 @@ func recoveryClear(state string) error {
 	if err != nil {
 		return err
 	}
+	legacyStage := func(name string) bool {
+		return strings.HasSuffix(name, ".next") || name == "current.new"
+	}
 	for _, e := range entries {
-		if e.Name() == recoveryFile || strings.HasSuffix(e.Name(), ".rollback") ||
-			strings.HasSuffix(e.Name(), ".before-edit") {
+		if e.Name() == recoveryFile || strings.HasSuffix(e.Name(), ".rollback") || strings.HasSuffix(e.Name(), ".before-edit") {
 			return errors.New("unresolved recovery; original backups preserved")
+		}
+		if legacyStage(e.Name()) {
+			return errors.New("legacy shared staging detected; close old manager and inspect retained files")
+		}
+	}
+	// 3.0.0 CLI also staged desktopd.next inside a release directory.
+	// Never remove an unknown legacy transaction's candidate or backup.
+	releases, err := os.ReadDir(filepath.Join(state, "releases"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, release := range releases {
+		if !release.IsDir() || !releaseTagRe.MatchString("v"+release.Name()) {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(state, "releases", release.Name()))
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			if legacyStage(file.Name()) || strings.HasSuffix(file.Name(), ".rollback") || strings.HasSuffix(file.Name(), ".before-edit") {
+				return errors.New("legacy shared staging or recovery detected; original files preserved")
+			}
 		}
 	}
 	return nil

@@ -205,7 +205,7 @@ func serviceControl(state, action string) error {
 		if err != nil {
 			return err
 		}
-		if id.PID == 0 || previous == "" || !waitManagedHealth(state, addr, releaseVersion(previous), id.PID, 1) {
+		if id.PID == 0 || previous == "" || validateAssignedEndpoint(addr) != nil || !waitManagedHealth(state, addr, releaseVersion(previous), id.PID, 1) {
 			return errors.New("service not ready")
 		}
 		fmt.Println(addr)
@@ -352,6 +352,16 @@ func managedHealthOnce(client *http.Client, state, addr, want string, pid int) b
 		return false
 	}
 	// Re-check both identity and recorded loopback port after the response.
+	public, e := client.Get("http://" + addr + "/healthz")
+	if e != nil {
+		return false
+	}
+	var exposed struct{ Status, Version string }
+	e = json.NewDecoder(io.LimitReader(public.Body, 2048)).Decode(&exposed)
+	public.Body.Close()
+	if e != nil || public.StatusCode != 200 || exposed.Status != "ok" || exposed.Version != want {
+		return false
+	}
 	again, err := readServiceIdentity(state)
 	portAgain, e := os.ReadFile(filepath.Join(state, "health.port"))
 	return err == nil && id == again && e == nil && bytes.Equal(b, portAgain)

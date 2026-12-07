@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import subprocess
+import time
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -68,7 +70,7 @@ class TestADBInstaller(unittest.TestCase):
                         deployment.official_adb_download()
             for name in names:
                 self.assertEqual((target/name).read_bytes(),b"old"+name.encode())
-            self.assertEqual(list(target.parent.iterdir()),[target])
+            self.assertEqual({p for p in target.parent.iterdir() if p.is_dir()},{target})
 
     def test_portable_adb_discovery_uses_manager_directory(self):
         import adb_client
@@ -93,3 +95,47 @@ class TestADBInstaller(unittest.TestCase):
             (incomplete/"adb.exe").write_bytes(b"MZ")
             self.assertEqual(adb_client.locate_adb(),latest)
             self.assertEqual((old/"adb.exe").read_bytes(),b"MZ"+b"old"*200)
+
+    def test_two_real_processes_publish_only_one_distribution(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/"AndroidWebDesktop"
+            old=base/"platform-tools"
+            old.mkdir(parents=True)
+            for name in deployment.ADB_DISTRIBUTION:
+                (old/name).write_bytes(b"MZ"+b"old"*200)
+            archive=Path(root)/"test.zip"
+            archive.write_bytes(tool_archive())
+            script = r"""
+import io,os,sys,time
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0,sys.argv[1])
+import deployment
+root=Path(sys.argv[2])
+class Response(io.BytesIO):
+    def __enter__(self): return self
+    def __exit__(self,*args): self.close()
+def fetch(*args,**kwargs):
+    (root/("ready-"+sys.argv[3])).touch()
+    limit=time.monotonic()+10
+    while not (root/("ready-"+sys.argv[4])).exists():
+        if time.monotonic()>limit: raise TimeoutError("peer did not download")
+        time.sleep(.01)
+    return Response((root/"test.zip").read_bytes())
+with patch.object(deployment,"urlopen",side_effect=fetch):
+    print(deployment.official_adb_download())
+"""
+            env=dict(os.environ,LOCALAPPDATA=root)
+            args=[sys.executable,"-c",script,str(Path(deployment.__file__).parent),root]
+            a=subprocess.Popen(args+["A","B"],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            b=subprocess.Popen(args+["B","A"],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            try:
+                ao,ae=a.communicate(timeout=30);bo,be=b.communicate(timeout=30)
+                self.assertEqual(a.returncode,0,ae)
+                self.assertEqual(b.returncode,0,be)
+                self.assertEqual(ao.strip(),bo.strip())
+                self.assertEqual(len([p for p in base.iterdir() if p.is_dir()]),2)
+                self.assertEqual(Path(ao.strip()).read_bytes(),b"MZ"+b"0"*512)
+            finally:
+                for proc in (a,b):
+                    if proc.poll() is None: proc.kill();proc.wait()

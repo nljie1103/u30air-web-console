@@ -271,7 +271,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags nativeicons -trimpath -ldfl
 
 正式版本由 GitHub Actions 构建，并执行前端交互、WebView2 窗口、ADB、Go 并发及版本一致性测试。
 
-维护事务采用设备端独立暂存目录及排他锁。遇到设备连接中断或恢复标记时，请勿重复安装或手动删除备份。旧版本客户端不具备新版互斥协议，升级期间请停止使用旧客户端。查看 [构建记录](https://github.com/nljie1103/u30air-web-console/actions) 与 [更新记录](https://github.com/nljie1103/u30air-web-console/releases)。
+维护事务采用设备端独立暂存目录及排他锁。遇到设备连接中断或恢复标记时，请勿重复安装或手动删除备份。v3.0.0 及更早的客户端和 CLI 不具备新版互斥协议，禁止与新版同时执行维护。新版会在检查到旧共享暂存或备份时拒绝写入并保留原文件；无法限制已授权的旧 ADB 程序直接写入设备文件。请使用同版本或支持设备事务协议的管理器。查看 [构建记录](https://github.com/nljie1103/u30air-web-console/actions) 与 [更新记录](https://github.com/nljie1103/u30air-web-console/releases)。
 
 ---
 

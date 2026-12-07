@@ -127,7 +127,7 @@ if(login){
   if(bootBusy)return;
   const gen=++bootGeneration;
   try{const state=await api('/api/boot/config');if(gen===bootGeneration&&!bootBusy)renderBoot(state)}
-  catch{if(gen===bootGeneration&&!bootBusy){bootState=null;bootToggle.disabled=true;byId('bootMode').textContent='读取失败'}}
+  catch(e){if(gen===bootGeneration&&!bootBusy){bootState=null;bootToggle.disabled=true;byId('bootMode').textContent='读取失败';byId('bootHint').textContent=String(e.message||e)}}
  }
  bootToggle.addEventListener('change',async()=>{
   if(!bootState||bootBusy)return;

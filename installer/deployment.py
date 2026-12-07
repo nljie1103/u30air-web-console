@@ -15,10 +15,10 @@ from urllib.request import Request, urlopen
 from zipfile import ZipFile
 import io
 import os
-import uuid
 
 from adb_client import ADB, ADBError, DATA_DIR, is_rfc1918, managed_adb_candidates, ADB_DISTRIBUTION
 from device_job import run_device_job
+from process_lock import process_lock
 
 
 REPOSITORY = "nljie1103/u30air-web-console"
@@ -273,18 +273,25 @@ def official_adb_download(progress=lambda _: None) -> Path:
                 raise ValueError(f"Google Platform Tools 文件大小异常：{name}")
             data = archive.read("platform-tools/" + name)
             if data[:2] != b"MZ":
-                raise ValueError(f"Platform Tools Windows 文件签名异常：{name}")
+                raise ValueError(f"Platform Tools Windows 文件头签名异常：{name}")
             (stage / name).write_bytes(data)
-        # Never replace an individual member of the live three-file set.
-        # The previous directory remains usable even when ADB has DLLs open.
-        for executable in managed_adb_candidates(target.parent):
-            folder = executable.parent
-            if all((folder / name).read_bytes() == (stage / name).read_bytes() for name in required):
-                progress("Google 官方 ADB 已是当前下载版本")
-                return executable
-        if target.exists():
-            target = target.parent / ("platform-tools-" + uuid.uuid4().hex)
-        os.replace(stage, target)
+        # Transfer and validation are private; serialize only publication.
+        # A second process must recheck the complete group after acquiring
+        # the lock, not rely on its earlier filesystem snapshot.
+        with process_lock(target.parent / ".adb-publish.lock"):
+            for executable in managed_adb_candidates(target.parent):
+                folder = executable.parent
+                if all((folder / name).read_bytes() == (stage / name).read_bytes() for name in required):
+                    progress("Google 官方 ADB 已是当前下载版本")
+                    return executable
+            if target.exists():
+                digest = hashlib.sha256()
+                for name in required:
+                    digest.update(hashlib.sha256((stage / name).read_bytes()).digest())
+                target = target.parent / ("platform-tools-" + digest.hexdigest()[:32])
+                if target.exists():
+                    raise ADBError("同摘要 ADB 目录异常，原文件已保留，请检查本地文件")
+            os.replace(stage, target)
     progress("Google 官方 ADB 已安装，无需配置环境变量")
     return target / "adb.exe"
 

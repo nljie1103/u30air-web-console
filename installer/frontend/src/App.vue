@@ -80,6 +80,7 @@ const installPassword = ref('')
 const currentAuthEnabled = ref(true)
 const currentAuthKnown = ref(false)
 const bootState = ref<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean}|null>(null)
+const bootError = ref('')
 let bootGeneration=0
 const editAuthEnabled = ref(true)
 const editAuthPassword = ref('')
@@ -346,6 +347,7 @@ watch(selected, () => {
   currentAuthKnown.value = false
   pendingInstall.value = null
   bootState.value = null
+  bootError.value = ''
   ++bootGeneration
 }, { flush: 'sync' })
 watch([selected, selectedReady], () => {
@@ -417,9 +419,9 @@ async function loadBoot() {
   const serial=selected.value, epoch=deviceEpoch, generation=++bootGeneration
   try {
     const result=await invoke<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean}>('read_boot',serial)
-    if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) bootState.value=result
-  } catch {
-    if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) bootState.value=null
+    if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) { bootState.value=result; bootError.value='' }
+  } catch (cause) {
+    if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) { bootState.value=null; bootError.value=String(cause instanceof Error ? cause.message : cause) }
   }
 }
 function changeBoot(event: Event) {
@@ -632,7 +634,8 @@ async function openWeb() {
   }
   const endpoint = info.value.listening_address?.match(/^([0-9.]+):(\d+)$/)
   if (!endpoint) { showToast('未检测到正在运行的网页服务，请先部署或刷新状态', 'error'); return }
-  await work('正在打开网页控制台…', () => invoke<string>('open_web', endpoint[1], Number(endpoint[2])), url => showToast('正在打开 ' + url))
+  const serial = selected.value
+  await work('正在打开网页控制台…', () => invoke<string>('open_web', serial, endpoint[1], Number(endpoint[2])), url => showToast('正在打开 ' + url))
 }
 function chooseAdb() {
   work('正在选择 ADB…', () => invoke<string>('choose_adb'), result => {
@@ -964,7 +967,7 @@ watch(showSystem, () => {
                   <span><strong>{{ installed ? '升级网页桌面' : '一键部署网页桌面' }}</strong><small>从 GitHub 下载并校验最新版本</small></span>
                   <ArrowRight :size="17" />
                 </button>
-                <button class="quick-action" :disabled="!selectedReady || !installed || !!loading" @click="openWeb">
+                <button class="quick-action" :disabled="!selectedReady || !installed || !info.listening_address || !!loading" @click="openWeb">
                   <span class="quick-icon" style="background:#ecfdf5;color:#0f8961"><Monitor :size="18" /></span>
                   <span><strong>打开网页桌面</strong><small>在浏览器中远程操作设备</small></span>
                   <ArrowUpRight :size="17" />
@@ -1092,6 +1095,7 @@ watch(showSystem, () => {
                 当前运行服务监听：<strong>{{ info.listening_address }}</strong>
                 <span v-if="needsRebind" class="network-warn"> · 与推荐地址不同，需重新部署才能迁移到 {{ preferredIp }}。</span>
               </p>
+              <p v-else-if="installed" class="field-help network-warn">服务尚未就绪或无法验证实际监听地址；旧版设备服务请先升级。</p>
               <p v-if="!safeNetworkAddresses.length && selectedReady" class="field-help network-warn">
                 未检测到设备的热点接口，请确认官方管理网关实际属于本设备，必要时手动填写。
               </p>
@@ -1137,7 +1141,7 @@ watch(showSystem, () => {
                 <div class="separator"></div>
                 <div class="panel-head"><div><h2>设备开机自启</h2><p>与网页控制台同步</p></div></div>
                 <label class="auth-check"><input type="checkbox" :checked="bootState?.enabled || false" :disabled="!bootState || !selectedReady || !!loading || (!bootState.prepared && !bootState.enabled)" @change="changeBoot" />启用设备开机自启</label>
-                <p class="field-help">{{ !bootState ? '未能读取自启状态，请升级设备服务或刷新。' : bootState.prepared ? (bootState.restored ? '本次开机已有恢复成功记录。' : '辅助组件已连接；实际自启效果需重启验证。') : '尚未完成辅助组件授权。' }}</p>
+                <p class="field-help">{{ !bootState ? (bootError ? '读取自启状态失败：' + bootError : '未能读取自启状态，请升级设备服务或刷新。') : bootState.prepared ? (bootState.restored ? '本次开机已有恢复成功记录。' : '辅助组件已连接；实际自启效果需重启验证。') : '尚未完成辅助组件授权。' }}</p>
                 <button class="btn btn-outline full-button" :disabled="!bootState || !selectedReady || !!loading" @click="prepareBoot">安装或打开开机辅助组件</button>
                 <button class="btn btn-outline full-button" :disabled="!selectedReady || !!loading" @click="loadBoot">刷新自启状态</button>
               </div>

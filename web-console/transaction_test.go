@@ -91,3 +91,29 @@ func TestFailedRecoveryRetainsOriginalSnapshot(t *testing.T) {
 		t.Fatal("recovery marker not enforced", err)
 	}
 }
+
+func TestLegacyStagingBlocksNewMutationWithoutDeletingFiles(t *testing.T) {
+	for _, rel := range []string{"start.sh.next", "current.new", "releases/3.0.0/desktopd.next", "releases/3.0.0/desktopd.rollback"} {
+		t.Run(rel, func(t *testing.T) {
+			state, stage := t.TempDir(), t.TempDir()
+			path := filepath.Join(state, rel)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("legacy"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var addr string
+			if err := executeDeploymentJob(state, stage, deploymentRequest{Operation: "uninstall"}, &addr); err == nil || !strings.Contains(err.Error(), "legacy") {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != "legacy" {
+				t.Fatal("legacy data modified", err)
+			}
+			if _, err = os.Stat(filepath.Join(state, recoveryFile)); !os.IsNotExist(err) {
+				t.Fatal("new journal created", err)
+			}
+		})
+	}
+}

@@ -5,7 +5,6 @@ All Android commands use fixed argument arrays, never a user-supplied shell.
 from __future__ import annotations
 
 import ipaddress
-import json
 import shlex
 import os
 from pathlib import Path
@@ -235,53 +234,20 @@ def parse_lan_ips(output: str) -> list[str]:
 
 
 def read_running_listener(adb, serial: str) -> str:
-    """One remote snapshot: validate current target, executable, argv and PID start."""
-    script = r"""set -eu
-base=__BASE__
-pid=$(cat "$base/server.pid")
-case "$pid" in ''|*[!0-9]*) exit 1 ;; esac
-[ "$pid" -gt 1 ]
-exe=$(readlink "/proc/$pid/exe")
-link=$(readlink "$base/current")
-stat=$(cat "/proc/$pid/stat")
-identity=-
-if [ -e "$base/server.identity" ]; then identity=$(cat "$base/server.identity"); fi
-printf '%s\n' "$pid" "$exe" "$link" "$stat" "$identity"
-cat "/proc/$pid/cmdline"
-printf '\n'
-cat "/proc/$pid/stat"
-readlink "/proc/$pid/exe"
-cat "$base/server.pid"
-""".replace("__BASE__", shlex.quote(DATA_DIR))
-    raw = adb.shell(serial, "sh", "-c", shlex.quote(script), timeout=8)
+    """Ask the managed executable to prove its own running instance is ready.
+
+    Since 3.0.1 the device-side ready command verifies process identity,
+    version and loopback readiness. Older installations cannot prove this
+    contract and are deliberately shown as unverified, never as ready.
+    """
+    raw = adb.shell(serial, DATA_DIR + "/current", "-service-action", "ready", "-state-dir", DATA_DIR, timeout=8).strip()
     try:
-        pid, exe, link, stat, identity, command, stat_again, exe_again, pid_again = raw.splitlines()
-        match = VERSION_RE.fullmatch(link)
-        if not match or exe != DATA_DIR + "/" + link or exe_again != exe or pid_again != pid:
-            raise ValueError("invalid release identity")
-        if not pid.isascii() or not pid.isdecimal() or not 1 < int(pid) < 2**31:
-            raise ValueError("invalid PID")
-        def start_time(value):
-            tail = value.rsplit(")", 1)[1].split()
-            if len(tail) < 20 or tail[0] == "Z" or not tail[19].isdigit():
-                raise ValueError("invalid proc stat")
-            return tail[19]
-        started = start_time(stat)
-        if started != start_time(stat_again):
-            raise ValueError("PID reused")
-        major = int(match.group(1).split(".")[0])
-        if major >= 3:
-            if json.loads(identity) != {"PID":int(pid),"Start":started,"Exe":exe}:
-                raise ValueError("identity record mismatch")
-        args = command.rstrip("\x00").split("\x00")
-        if len(args) != 5 or args[0] not in (DATA_DIR + "/current", exe) or args[1] != "-listen" or args[3:] != ["-state-dir",DATA_DIR]:
-            raise ValueError("service argv mismatch")
-        host, sep, port = args[2].partition(":")
-        if not sep or not is_rfc1918(host) or not port.isascii() or not port.isdecimal() or not 1024 <= int(port) <= 65535:
-            raise ValueError("invalid listener")
-        return f"{host}:{int(port)}"
-    except (ValueError, TypeError, IndexError, KeyError) as exc:
-        raise ADBError("无法确认服务进程身份或监听地址") from exc
+        host, sep, port = raw.partition(":")
+        if not sep or not is_rfc1918(host) or not port.isascii() or not port.isdecimal() or not 1024 <= int(port) <= 65535 or str(int(port)) != port:
+            raise ValueError("invalid verified address")
+        return raw
+    except (ValueError, TypeError) as exc:
+        raise ADBError("无法确认网页服务已就绪，请刷新状态或升级设备服务") from exc
 
 
 class ADB:
@@ -412,6 +378,8 @@ fi
                     values["installed_version"], values["install_state"] = value
                 elif key == "listener":
                     values["listening_address"] = value
+        if values["install_state"] != "installed" or values["listening_address"].split(":")[0] not in values["ips"]:
+            values["listening_address"] = ""
         values["install_status"] = {"installed": "已安装", "absent": "未安装", "unknown": "状态未知"}[values["install_state"]]
         return values
 

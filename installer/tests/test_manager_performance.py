@@ -32,12 +32,9 @@ class SimulatedWirelessADB(ADB):
         if args[0] == "ip":
             return "2: wlan0 inet 192.168.0.1/24"
         if args[:2] == ("sh","-c") and "AWD_INSTALL_STATE" in args[2]:
-            return "dir\n.\n..\ncurrent\n--AWD-END--\nexec\nreleases/2.2.2/desktopd"
-        if args[:2] == ("sh", "-c"):
-            base = "/data/local/tmp/android-web-desktop"
-            exe = base + "/releases/2.2.2/desktopd"
-            stat = "1234 (desktopd) S " + " ".join(["0"]*18+["12345"])
-            return "\n".join(["1234",exe,"releases/2.2.2/desktopd",stat,"-",base+"/current\x00-listen\x00192.168.0.1:8765\x00-state-dir\x00"+base+"\x00",stat,exe,"1234"])
+            return "dir\n.\n..\ncurrent\n--AWD-END--\nexec\nreleases/3.0.2/desktopd"
+        if args[1:3] == ("-service-action","ready"):
+            return "192.168.0.1:8765"
         raise AssertionError(args)
 
 
@@ -50,7 +47,7 @@ class TestDeviceInfoPerformance(unittest.TestCase):
         self.assertEqual(result["model"], "Pixel Mock")
         self.assertEqual(result["android"], "16")
         self.assertEqual(result["ips"], ["192.168.0.1"])
-        self.assertEqual(result["installed_version"], "2.2.2")
+        self.assertEqual(result["installed_version"], "3.0.2")
         self.assertEqual(result["listening_address"], "192.168.0.1:8765")
         self.assertEqual(len(device.commands), 4, "device_info must not spawn per-property adb processes")
         # Listener identity is collected in a single remote snapshot.
@@ -69,7 +66,7 @@ class TestDeviceInfoPerformance(unittest.TestCase):
         data = device.device_info("USB-TEST")
         self.assertEqual(data["model"], "Pixel Mock")
         self.assertEqual(data["ips"], [])
-        self.assertEqual(data["installed_version"], "2.2.2")
+        self.assertEqual(data["installed_version"], "3.0.2")
 
     def test_install_state_unknown_is_not_absent(self):
         device = SimulatedWirelessADB(delay=0)
@@ -84,7 +81,7 @@ class TestDeviceInfoPerformance(unittest.TestCase):
     def test_broken_current_and_recovery_marker_do_not_report_installed(self):
         device=SimulatedWirelessADB(delay=0)
         original=device.shell
-        for response in ("dir\n.\n..\ncurrent\n--AWD-END--\nbroken\nreleases/2.2.2/desktopd","dir\n.\n..\ncurrent\ndeployment-recovery\n--AWD-END--\nexec\nreleases/2.2.2/desktopd"):
+        for response in ("dir\n.\n..\ncurrent\n--AWD-END--\nbroken\nreleases/3.0.2/desktopd","dir\n.\n..\ncurrent\ndeployment-recovery\n--AWD-END--\nexec\nreleases/3.0.2/desktopd"):
             def snapshot(serial,*args,timeout=20):
                 if args[:2]==("sh","-c") and "AWD_INSTALL_STATE" in args[2]: return response
                 return original(serial,*args,timeout=timeout)
@@ -101,6 +98,25 @@ class TestDeviceInfoPerformance(unittest.TestCase):
             device.shell=response
             with self.subTest(state=state):
                 self.assertEqual(device.device_info("USB-TEST")["install_state"],state)
+
+    def test_unready_or_wrong_interface_is_not_advertised(self):
+        for mode in ("not_ready","wrong_address","network_error","old_version"):
+            with self.subTest(mode=mode):
+                device=SimulatedWirelessADB(delay=0)
+                original=device.shell
+                def response(serial,*args,timeout=20):
+                    if args[1:3]==("-service-action","ready"):
+                        if mode in ("not_ready","old_version"):
+                            raise ADBError("service not ready or unsupported command")
+                        if mode=="wrong_address":
+                            return "192.168.2.1:8765"
+                    if args[0]=="ip" and mode=="network_error":
+                        raise ADBError("network unavailable")
+                    return original(serial,*args,timeout=timeout)
+                device.shell=response
+                result=device.device_info("USB-TEST")
+                self.assertEqual(result["listening_address"],"")
+                self.assertEqual(result["install_state"],"installed")
 
 
 if __name__ == "__main__":

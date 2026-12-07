@@ -22,7 +22,7 @@ class TestDesktopBridge(unittest.TestCase):
 
     def test_version_and_config(self):
         env = self.bridge.environment()
-        self.assertEqual(env["version"], "3.0.2")
+        self.assertEqual(env["version"], "3.0.3")
         self.assertIn("adb_found", env)
         self.assertTrue(Path(self.bridge.settings_file).parent.is_dir())
 
@@ -97,6 +97,42 @@ class TestDesktopBridge(unittest.TestCase):
             device.shell.return_value='{"enabled":"true","prepared":false}'
             with self.assertRaises(ValueError):
                 self.bridge.read_boot("A")
+
+    def test_two_manager_instances_merge_settings_without_lost_updates(self):
+        first=self.bridge
+        second=DesktopBridge()
+        first._remember_device_ip("A","192.168.1.1")
+        second._remember_device_ip("B","192.168.2.1")
+        chosen=Path(self.temp.name)/"adb.exe"
+        chosen.touch()
+        first._commit_adb_path(chosen)
+        second._remember_device_ip("C","192.168.3.1")
+        saved=first._load_settings()
+        self.assertEqual(saved["adb_path"],str(chosen))
+        self.assertEqual(set(saved["device_web_ips"]),{"A","B","C"})
+
+    def test_save_failure_does_not_change_active_adb(self):
+        path=Path(self.temp.name)/"adb.exe"
+        path.touch()
+        self.bridge._commit_adb_path(path)
+        new=path.parent/"next"/"adb.exe"
+        new.parent.mkdir()
+        new.touch()
+        with patch.object(self.bridge,"_save_settings",side_effect=PermissionError("locked")):
+            with self.assertRaises(PermissionError):
+                self.bridge._commit_adb_path(new)
+        self.assertEqual(self.bridge.adb_path,path)
+        self.assertEqual(self.bridge._load_settings()["adb_path"],str(path))
+
+    def test_open_web_revalidates_target(self):
+        from adb_client import ADBError
+        with patch.object(self.bridge,"_ready"), patch("bridge.read_running_listener",return_value="192.168.0.1:9000") as ready, patch("bridge.webbrowser.open") as browser:
+            with self.assertRaises(ADBError):
+                self.bridge.open_web("serial-A","192.168.0.1",8765)
+            browser.assert_not_called()
+            self.assertEqual(self.bridge.open_web("serial-A","192.168.0.1",9000),"http://192.168.0.1:9000")
+            self.assertEqual(ready.call_args.args[1],"serial-A")
+            browser.assert_called_once_with("http://192.168.0.1:9000")
 
 
 if __name__ == "__main__":

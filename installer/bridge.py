@@ -14,7 +14,8 @@ import threading
 from typing import Any
 import webbrowser
 
-from adb_client import ADB, ADBError, locate_adb, validate_lan_endpoint
+from adb_client import ADB, ADBError, locate_adb, validate_lan_endpoint, read_running_listener
+from process_lock import process_lock
 from version import APP_VERSION
 from apk import install_apk
 from deployment import (
@@ -132,17 +133,19 @@ class DesktopBridge:
 
     def _remember_device_ip(self, serial: str, ip: str) -> None:
         with self._lock:
-            stored = self.settings.get("device_web_ips", {})
-            if not isinstance(stored, dict):
-                stored = {}
-            stored = {k: v for k, v in stored.items() if isinstance(k, str) and isinstance(v, str)}
-            stored[serial] = ip
-            previous = self.settings.copy()
-            self.settings["device_web_ips"] = stored
             try:
-                self._save_settings()
+                with process_lock(self.settings_file.parent / ".settings.lock"):
+                    previous = self.settings
+                    self.settings = self._load_settings()
+                    stored = self.settings.get("device_web_ips", {}).copy()
+                    stored[serial] = ip
+                    self.settings["device_web_ips"] = stored
+                    try:
+                        self._save_settings()
+                    except Exception:
+                        self.settings = previous
+                        raise
             except OSError as exc:
-                self.settings = previous
                 self.log("设备操作成功，但本地 IP 偏好保存失败：" + str(exc), "error")
 
     def list_apps(self, serial: str, system: bool = False) -> list[dict]:
@@ -165,8 +168,9 @@ class DesktopBridge:
         return str(p)
 
     def _commit_adb_path(self, path: Path) -> None:
-        with self._lock:
-            previous = self.settings.copy()
+        with self._lock, process_lock(self.settings_file.parent / ".settings.lock"):
+            previous = self.settings
+            self.settings = self._load_settings()
             self.settings["adb_path"] = str(path)
             try:
                 self._save_settings()
@@ -302,10 +306,13 @@ class DesktopBridge:
             return "已发送关机命令"
         return self._execute("关闭设备 · " + serial, operation)
 
-    def open_web(self, ip: str, port: int = 8765) -> str:
+    def open_web(self, serial: str, ip: str, port: int = 8765) -> str:
         valid = self._validate_ip(ip)
-        if not 1024 <= int(port) <= 65535:
+        if type(port) is not int or not 1024 <= port <= 65535:
             raise ValueError("端口超出允许范围")
-        url = f"http://{valid}:{int(port)}"
+        endpoint = f"{valid}:{port}"
+        if read_running_listener(self._ready(serial), serial) != endpoint:
+            raise ADBError("服务监听地址已变化或尚未就绪，请刷新设备状态")
+        url = "http://" + endpoint
         webbrowser.open(url)
         return url

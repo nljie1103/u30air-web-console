@@ -54,8 +54,8 @@ try {
     const capture = (name, response) => async (...args) => {
       window.__calls.push({name,args});return response;
     };
-    window.pywebview = { api: {
-      environment: capture('environment',{version:'3.0.2',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
+    const mockBackend = {
+      environment: capture('environment',{version:'3.0.3',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
       list_devices: async () => {window.__calls.push({name:'list_devices',args:[]});return window.__devices},
       device_info: async serial => { const data = await capture('device_info',{
         brand:'ZTE',model:'U30 Air',manufacturer:'ZTE',android:'13',
@@ -74,9 +74,14 @@ try {
       choose_apk:capture('choose_apk','C:/Downloads/test.apk'),
       install_application:capture('install_application','Success'),
       get_logs:capture('get_logs',[]), clear_logs:capture('clear_logs',true),
-      check_release:capture('check_release',{version:'3.0.2',notes:'视觉恢复验证'}),
+      check_release:capture('check_release',{version:'3.0.3',notes:'视觉恢复验证'}),
       install_official_adb:capture('install_official_adb','C:\\Android\\adb.exe'),
-    }};
+    };
+    // Exercise the production RPC adapter instead of replacing its API.
+    window.go={main:{Host:{Call:async(name,args)=>{
+      if(typeof mockBackend[name]!=='function')throw Error('Unexpected RPC: '+name);
+      return mockBackend[name](...args);
+    }}}};
   });
   await page.goto('http://127.0.0.1:'+port, {waitUntil:'domcontentloaded'});
   await page.locator('.startup-notice').waitFor({state:'hidden',timeout:10000});
@@ -85,7 +90,7 @@ try {
   assert.equal(await page.locator('button.nav-item').count(),6);
   const sidebarColor = await page.locator('.sidebar').evaluate(el=>getComputedStyle(el).backgroundColor);
   assert.equal(sidebarColor,'rgb(255, 255, 255)');
-  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.2'),true);
+  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.3'),true);
   console.log('PASS restored original shadcn-style sidebar and four dashboard cards');
 
   await page.locator('.sidebar-toggle').click();
@@ -109,6 +114,12 @@ try {
   const bootToggle=page.getByRole('checkbox',{name:'启用设备开机自启'});
   await bootToggle.waitFor();
   assert(await bootToggle.isDisabled());
+  await page.waitForFunction(()=>window.__calls.some(c=>c.name==='read_boot'&&c.args[0]==='U30-AIR-TEST'));
+  await page.getByRole('button',{name:'安装或打开开机辅助组件'}).click();
+  await page.getByRole('dialog',{name:'安装开机辅助组件'}).getByRole('button',{name:'安装辅助组件'}).click();
+  await page.waitForFunction(()=>window.__calls.some(c=>c.name==='setup_boot_helper'&&c.args[0]==='U30-AIR-TEST'));
+  await page.getByRole('button',{name:'刷新自启状态'}).waitFor();
+
   await page.evaluate(()=>{window.__bootState.prepared=true});
   await page.getByRole('button',{name:'刷新自启状态'}).click();
   await page.waitForFunction(()=>!Array.from(document.querySelectorAll('label')).find(e=>e.textContent.includes('启用设备开机自启')).querySelector('input').disabled);
@@ -164,7 +175,7 @@ try {
   await page.waitForFunction(()=>document.querySelector('.brand-icon img')?.naturalWidth>0);
   console.log('PASS all six pages, custom controls and brand logo');
   await page.getByRole('button',{name:/打开网页桌面/}).click();
-  await page.waitForFunction(()=>window.__calls.some(c=>c.name==='open_web'&&c.args[1]===9000));
+  await page.waitForFunction(()=>window.__calls.some(c=>c.name==='open_web'&&c.args[0]==='U30-AIR-TEST'&&c.args[2]===9000));
   console.log('PASS actual deployed port used to open web console');
 
   // Confirm an operation only after the originally selected device is rechecked.
