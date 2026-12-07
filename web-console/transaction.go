@@ -375,6 +375,16 @@ func deployTransaction(state, stage string, req deploymentRequest, lock *os.File
 		if !releaseTagRe.MatchString("v" + req.Version) {
 			return errors.New("invalid candidate version")
 		}
+		if !udpVersionSupported(req.Version) {
+			if _, e := os.Stat(filepath.Join(state, udpFile)); e == nil {
+				return errors.New("请先清除 UDP 规则再降级至不支持该功能的版本")
+			} else if !os.IsNotExist(e) {
+				return e
+			}
+			if udpRootEnabled(state) {
+				return errors.New("请先关闭 Root 防火墙管理再降级")
+			}
+		}
 		targetRel = filepath.Join("releases", req.Version, "desktopd")
 		if previous == targetRel && !req.Replace {
 			return errors.New("same version installed; use Windows Manager for safe reinstall")
@@ -392,6 +402,16 @@ func deployTransaction(state, stage string, req deploymentRequest, lock *os.File
 		if err = validateAssignedEndpoint(req.Address); err != nil {
 			return err
 		}
+		policy, e := readUDPConfig(state)
+		if e != nil {
+			return e
+		}
+		for _, t := range policy.Targets {
+			if t.Interface != udpInterface(req.Address) {
+				return errors.New("存在其他局域网接口的 UDP 限制，请先清除后再迁移服务地址")
+			}
+		}
+
 		if err = validateStageFile(filepath.Join(stage, "desktopd"), 24<<20); err != nil {
 			return err
 		}
@@ -512,6 +532,9 @@ func uninstallTransaction(state string) error {
 	}
 	if previous == "" {
 		return errors.New("no managed installation to uninstall")
+	}
+	if err = cleanupUDPOnUninstall(state); err != nil {
+		return fmt.Errorf("无法安全清除本项目 UDP 规则，已取消卸载：%w", err)
 	}
 	j, err := openTransaction(state, "uninstall", previous, addr, nil)
 	if err != nil {

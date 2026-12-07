@@ -22,7 +22,7 @@ class TestDesktopBridge(unittest.TestCase):
 
     def test_version_and_config(self):
         env = self.bridge.environment()
-        self.assertEqual(env["version"], "3.0.3")
+        self.assertEqual(env["version"], "3.0.4")
         self.assertIn("adb_found", env)
         self.assertTrue(Path(self.bridge.settings_file).parent.is_dir())
 
@@ -88,12 +88,12 @@ class TestDesktopBridge(unittest.TestCase):
         with patch.object(self.bridge,"_ready",return_value=device):
             self.assertTrue(self.bridge.read_boot("A")["enabled"])
             self.assertTrue(self.bridge.configure_boot("A",True)["enabled"])
-            device.shell.assert_called_with("A",DATA_DIR+"/current","-boot-action","enable",timeout=20)
+            device.shell.assert_called_with("A",DATA_DIR+"/current","-boot-action","enable",timeout=60)
             with self.assertRaises(ValueError):
                 self.bridge.configure_boot("A","false")
             device.shell.return_value='{"enabled":false,"prepared":true}'
             self.assertFalse(self.bridge.configure_boot("B",False)["enabled"])
-            device.shell.assert_called_with("B",DATA_DIR+"/current","-boot-action","disable",timeout=20)
+            device.shell.assert_called_with("B",DATA_DIR+"/current","-boot-action","disable",timeout=60)
             device.shell.return_value='{"enabled":"true","prepared":false}'
             with self.assertRaises(ValueError):
                 self.bridge.read_boot("A")
@@ -133,6 +133,40 @@ class TestDesktopBridge(unittest.TestCase):
             self.assertEqual(self.bridge.open_web("serial-A","192.168.0.1",9000),"http://192.168.0.1:9000")
             self.assertEqual(ready.call_args.args[1],"serial-A")
             browser.assert_called_once_with("http://192.168.0.1:9000")
+
+    def test_udp_rpc_validates_and_binds_serial(self):
+        from unittest.mock import Mock
+        from adb_client import DATA_DIR
+        device=Mock()
+        device.shell.return_value='{"supported":true,"installed":true,"targets":[]}'
+        with patch.object(self.bridge,"_ready",return_value=device):
+            self.assertTrue(self.bridge.read_udp("A")["supported"])
+            device.shell.assert_called_with("A",DATA_DIR+"/current","-udp-action","status",timeout=100)
+            with self.assertRaises(ValueError):
+                self.bridge.configure_udp("A","add","02:11:22:33:44:55; id")
+            with self.assertRaises(ValueError):
+                self.bridge.configure_udp("A","shell")
+            device.shell.reset_mock()
+            self.bridge.configure_udp("B","add","02:11:22:33:44:55","name; 'quoted'")
+            args=device.shell.call_args.args
+            self.assertEqual(args[:4],("B",DATA_DIR+"/current","-udp-action","add"))
+            self.assertEqual(args[4:6],("-udp-mac","02:11:22:33:44:55"))
+            import shlex
+            self.assertEqual(shlex.split(args[-1]),["name; 'quoted'"])
+
+    def test_app_metadata_validated_and_bound_to_device(self):
+        from unittest.mock import Mock
+        from adb_client import DATA_DIR
+        import json
+        adb=Mock()
+        adb.shell.return_value=json.dumps({"package":"com.example.app","label":"Example","icon":None})
+        with patch.object(self.bridge,"_ready",return_value=adb), patch("bridge.Path.is_file",return_value=False):
+            result=self.bridge.app_metadata("serial-A","com.example.app")
+            self.assertEqual(result,{"name":"com.example.app","label":"Example","icon":""})
+            adb.shell.assert_called_with("serial-A",DATA_DIR+"/current","-app-metadata","com.example.app",timeout=18)
+            adb.shell.reset_mock()
+            with self.assertRaises(ValueError): self.bridge.app_metadata("serial-A","com.example.app;id")
+            adb.shell.assert_not_called()
 
 
 if __name__ == "__main__":

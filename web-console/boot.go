@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,12 +16,18 @@ import (
 
 const bootPackage = "org.jiuliu.awd.boot"
 
+//go:embed boot-helper/awd-boot-helper.apk
+var bundledBootAPK []byte
+
 type bootConfig struct {
 	Enabled       bool   `json:"enabled"`
 	Address       string `json:"address"`
+	Pending       bool   `json:"pending,omitempty"`
 	EnabledBootID string `json:"enabled_boot_id,omitempty"`
 }
 type bootStatus struct {
+	Pending    bool   `json:"pending"`
+	Installed  bool   `json:"installed"`
 	Enabled    bool   `json:"enabled"`
 	Prepared   bool   `json:"prepared"`
 	Address    string `json:"address,omitempty"`
@@ -103,7 +111,7 @@ func getBootStatus(state string) (bootStatus, error) {
 	if err != nil {
 		return bootStatus{}, err
 	}
-	status := bootStatus{Enabled: c.Enabled, Prepared: bootPrepared(state), Address: c.Address}
+	status := bootStatus{Enabled: c.Enabled, Pending: c.Pending, Installed: bootPackagePath() != "", Prepared: bootPrepared(state), Address: c.Address}
 	if c.Enabled {
 		b, e := os.ReadFile(filepath.Join(state, "boot-result.json"))
 		var result bootResult
@@ -143,8 +151,70 @@ func setBootConfig(state string, enabled bool) (bootStatus, error) {
 		}
 	}
 	c.Enabled = enabled
+	c.Pending = false
 	if err = writeBootConfig(state, c); err != nil {
 		return bootStatus{}, err
+	}
+	return getBootStatus(state)
+}
+
+// Both management surfaces share the bundled, signed companion. An existing
+// identical package is reused; no repeated installation or permission reset.
+func ensureBootCompanion(state string) error {
+	path := bootPackagePath()
+	if path != "" {
+		name := strings.TrimPrefix(path, "package:")
+		if info, e := os.Stat(name); e == nil && info.Size() == int64(len(bundledBootAPK)) {
+			if data, e := os.ReadFile(name); e == nil && bytes.Equal(data, bundledBootAPK) {
+				return nil
+			}
+		}
+		// PM must verify the existing signer before an update; never trust
+		// an unrelated APK merely because its package name matches.
+	}
+	f, e := os.CreateTemp(state, "boot-helper-*.apk")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(f.Name())
+	if _, e = f.Write(bundledBootAPK); e != nil {
+		f.Close()
+		return e
+	}
+	if e = f.Close(); e != nil {
+		return e
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	return installPackageFile(ctx, f.Name())
+}
+
+// Record a device-owner enable request before opening the companion. The
+// actual authorized local connection fulfills the pending request.
+func requestBootEnable(state string) (bootStatus, error) {
+	if bootPrepared(state) {
+		return setBootConfig(state, true)
+	}
+	if e := ensureBootCompanion(state); e != nil {
+		return bootStatus{}, e
+	}
+	c, e := readBootConfig(state)
+	if e != nil {
+		return bootStatus{}, e
+	}
+	previous := c
+	c.Pending = true
+	if e = writeBootConfig(state, c); e != nil {
+		return bootStatus{}, e
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	out, e := exec.CommandContext(ctx, "/system/bin/am", "start", "-n", bootPackage+"/.SetupActivity").CombinedOutput()
+	if e != nil || strings.Contains(string(out), "Error") {
+		if rollbackErr := writeBootConfig(state, previous); rollbackErr != nil {
+			return bootStatus{}, fmt.Errorf("无法打开辅助组件且设置恢复失败：%v；%v", e, rollbackErr)
+		}
+		return bootStatus{}, fmt.Errorf("无法打开开机辅助组件：%s (%v)", out, e)
 	}
 	return getBootStatus(state)
 }
@@ -176,8 +246,10 @@ func runBootAction(state, action string) (any, error) {
 	}
 	defer lock.Close()
 	switch action {
-	case "enable", "disable":
-		return setBootConfig(state, action == "enable")
+	case "enable":
+		return requestBootEnable(state)
+	case "disable":
+		return setBootConfig(state, false)
 	case "probe":
 		path := bootPackagePath()
 		if path == "" {
@@ -187,6 +259,13 @@ func runBootAction(state, action string) (any, error) {
 		// is installed and no Android debug property is changed by this command.
 		if err = durableWrite(filepath.Join(state, "boot-helper.ready"), []byte(path+"\n"), 0600); err != nil {
 			return nil, err
+		}
+		cfg, e := readBootConfig(state)
+		if e != nil {
+			return nil, e
+		}
+		if cfg.Pending {
+			return setBootConfig(state, true)
 		}
 		return getBootStatus(state)
 	case "run":

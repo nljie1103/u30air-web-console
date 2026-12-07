@@ -406,7 +406,7 @@ fi
         if package not in self.packages(serial, system=False):
             raise ValueError("仅允许卸载用户安装的应用")
         result = self.shell(serial, "pm", "uninstall", "--user", "0", package, timeout=40)
-        if "Success" not in result:
+        if result.strip() != "Success":
             raise ADBError(result)
         return result
 

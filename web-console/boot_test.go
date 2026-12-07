@@ -109,3 +109,22 @@ func TestBootResultDoesNotClaimSameBootRecovery(t *testing.T) {
 		t.Fatal(status, err)
 	}
 }
+
+func TestDisableCancelsPendingBootRequest(t *testing.T) {
+	state := t.TempDir()
+	if err := writeBootConfig(state, bootConfig{Pending: true}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := getBootStatus(state)
+	if err != nil || status.Enabled || !status.Pending {
+		t.Fatal(status, err)
+	}
+	status, err = setBootConfig(state, false)
+	if err != nil || status.Enabled || status.Pending {
+		t.Fatal(status, err)
+	}
+	cfg, err := readBootConfig(state)
+	if err != nil || cfg.Pending || cfg.Enabled {
+		t.Fatal(cfg, err)
+	}
+}

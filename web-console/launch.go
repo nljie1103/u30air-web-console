@@ -104,3 +104,29 @@ func firstAndroidError(output string) string {
 	}
 	return "系统未提供具体错误原因"
 }
+
+// User apps only, with an exact package match and explicit Android success.
+func uninstallUserApp(ctx context.Context, pkg string, run androidCommand) error {
+	if !packageRe.MatchString(pkg) {
+		return fmt.Errorf("无效应用包名")
+	}
+	out, e := run(ctx, "/system/bin/pm", "list", "packages", "-3", "--user", "0")
+	if e != nil {
+		return fmt.Errorf("无法核实用户应用：%w", e)
+	}
+	found := false
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "package:"+pkg {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("仅允许卸载当前用户安装的应用")
+	}
+	out, e = run(ctx, "/system/bin/pm", "uninstall", "--user", "0", pkg)
+	if e != nil || strings.TrimSpace(out) != "Success" {
+		return fmt.Errorf("Android 卸载未成功：%s (%v)", out, e)
+	}
+	return nil
+}

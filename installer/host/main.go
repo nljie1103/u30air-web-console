@@ -125,7 +125,7 @@ func (w *Worker) close() {
 func (w *Worker) call(method string, args []any) (json.RawMessage, error) {
 	id := w.next.Add(1)
 	switch method {
-	case "install_latest", "install_local", "uninstall", "configure_auth", "configure_boot", "setup_boot_helper", "install_application", "install_official_adb", "uninstall_app", "set_system_app":
+	case "install_latest", "install_local", "uninstall", "configure_auth", "configure_boot", "setup_boot_helper", "configure_udp", "install_application", "install_official_adb", "uninstall_app", "set_system_app":
 		w.critical.Add(1)
 		defer w.critical.Add(-1)
 	}

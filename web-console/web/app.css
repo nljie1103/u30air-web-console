@@ -55,3 +55,21 @@ h1{font-size:19px;font-weight:680;letter-spacing:-.4px;margin:0 0 3px}h2{font-si
 #authSave:hover{background:#edf2f7}
 
 img.brand-mark{object-fit:contain;background:transparent;box-shadow:none;border:0} #apkFields[hidden],#apkFile[hidden]{display:none} #apkProgress{overflow-wrap:anywhere;margin-top:8px}
+
+.app-row{display:grid;grid-template-columns:minmax(0,1fr) 32px;align-items:center;border-bottom:1px solid var(--line)}
+.app-row .app-item{border:0}.app-more{border:0;background:transparent;font-size:20px;color:#67717d;min-height:40px}.app-menu{grid-column:1/-1;padding:5px}.app-menu[hidden]{display:none}.app-menu button{width:100%;padding:8px;border:1px solid #f4c7cb;border-radius:8px;color:#a73542;background:#fff7f7}
+
+/* A compact desktop rail and mobile horizontal navigation, no long stack. */
+.page-shell{display:grid;grid-template-columns:132px minmax(0,1fr);gap:16px;align-items:start}
+.view-nav{display:flex;flex-direction:column;position:sticky;top:16px;gap:6px;padding:9px;background:#fff;border:1px solid var(--line);border-radius:12px}
+.view-nav button{white-space:nowrap;text-align:left;border:0;border-radius:8px;background:transparent;padding:12px 10px;font-weight:600;font-size:13px;color:#687789}
+.view-nav button[aria-current="page"]{background:#edf1f6;color:#262c35}
+.workspace:not(.view-desktop){display:block;max-width:1000px;width:100%}
+.workspace:not(.view-desktop) .desktop-col{display:none}
+.workspace .sidebar>[data-panel]{display:none}
+.view-desktop .sidebar>[data-panel="apps"]:first-child,.view-apps .sidebar>[data-panel="apps"],.view-network .sidebar>[data-panel="network"],.view-status .sidebar>[data-panel="status"],.view-settings .sidebar>[data-panel="settings"]{display:block}
+.workspace:not(.view-desktop) .sidebar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.view-network .sidebar{grid-template-columns:minmax(0,1fr)!important}
+.workspace:not(.view-desktop) .sidebar .panel{margin-bottom:0}
+@media(max-width:1000px){.page-shell{display:block}.view-nav{z-index:4;top:0;flex-direction:row;overflow:auto;margin-bottom:12px;padding:6px}.view-nav button{flex:1;text-align:center;padding:10px 9px}.workspace.view-desktop{grid-template-columns:1fr}.workspace.view-desktop .sidebar{display:none}}
+@media(max-width:600px){.workspace:not(.view-desktop) .sidebar{grid-template-columns:1fr}.view-nav button{font-size:12px;padding:10px 8px}.screen-frame{min-height:240px}.screen-frame img{max-height:65vh}}

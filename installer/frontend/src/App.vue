@@ -22,14 +22,14 @@ type InfoData = {
   listening_address?: string
   network_addresses?: { ip: string; interface: string; role: string }[]
 }
-type AndroidApp = { name: string; system: boolean; disabled: boolean }
+type AndroidApp = { name: string; system: boolean; disabled: boolean; label?:string; icon?:string }
 type Entry = { time: string; level: string; message: string }
 type DialogData = {
   title: string; description: string; confirmText: string; serial?: string
   destructive?: boolean; expected?: string; inputLabel?: string
   inputPlaceholder?: string; initial?: string; onConfirm: (input: string) => Promise<void> | void
 }
-type ResultInstall = { version: string; password: string; url: string; auth_kept?: boolean; serial?: string }
+type ResultInstall = { version: string; password: string; url: string; auth_kept?: boolean; serial?: string; bootMessage?: string; bootPending?: boolean }
 
 const views: { id: View; label: string; icon: any; hint?: string }[] = [
   { id: 'overview', label: '工作台', icon: LayoutDashboard },
@@ -40,6 +40,7 @@ const views: { id: View; label: string; icon: any; hint?: string }[] = [
   { id: 'settings', label: '设置', icon: Settings2 },
 ]
 const current = ref<View>('overview')
+const deployTab=ref<'install'|'service'|'network'>('install')
 const collapsed = ref(false)
 const devices = ref<Device[]>([])
 const selected = ref('')
@@ -77,9 +78,17 @@ const targetIp = ref('')
 const keepExistingAuth = ref(true)
 const installAuthEnabled = ref(false)
 const installPassword = ref('')
+const installBoot = ref(false)
 const currentAuthEnabled = ref(true)
 const currentAuthKnown = ref(false)
-const bootState = ref<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean}|null>(null)
+const bootState = ref<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean;pending?:boolean;installed?:boolean}|null>(null)
+type UDPStatus = {supported:boolean;installed:boolean;reason:string;offload:string;root_available:boolean;root_enabled:boolean;interface:string;targets:{mac:string;interface:string;note?:string}[];peers:{ip:string;mac:string;interface:string}[];counts:Record<string,number>}
+const udpState = ref<UDPStatus|null>(null)
+const udpError = ref('')
+const udpMAC = ref('')
+const udpNote = ref('')
+const udpReading = ref(false)
+let udpGeneration=0
 const bootError = ref('')
 let bootGeneration=0
 const editAuthEnabled = ref(true)
@@ -111,7 +120,7 @@ const installedLabel = computed(() => installed.value ? 'v' + info.value.install
 const filteredApps = computed(() => {
   const search = appSearch.value.trim().toLowerCase()
   return applications.value.filter(a =>
-    (!search || a.name.toLowerCase().includes(search)) &&
+    (!search || (a.name.toLowerCase().includes(search) || (a.label || '').toLowerCase().includes(search))) &&
     (activeOnly.value === 'all' || (activeOnly.value === 'enabled' && !a.disabled) ||
       (activeOnly.value === 'disabled' && a.disabled)),
   )
@@ -296,6 +305,22 @@ async function loadApps(force = false) {
     if (selected.value === serial && showSystem.value === system && request === appsGeneration && epoch === deviceEpoch) {
       applications.value = result
       appsLoadedFor.value = key
+      // Load labels/icons lazily from the selected device, not the LAN web
+      // session or any external icon provider. Keep package fallback.
+      {
+        const useService=installed.value
+        let index=0
+        void Promise.all(Array.from({length:3},async()=>{
+          while(request===appsGeneration&&epoch===deviceEpoch&&selected.value===serial&&showSystem.value===system){
+            const app=result[index++];if(!app)return
+            try{
+              const m=await invoke<{name:string;label:string;icon:string}>('app_metadata',serial,app.name,useService)
+              if(request!==appsGeneration||epoch!==deviceEpoch||selected.value!==serial||showSystem.value!==system)return
+              if(m.name===app.name){const row=applications.value.find(a=>a.name===app.name);if(row){row.label=m.label;row.icon=m.icon}}
+            }catch{/* Unsupported device versions retain package-name fallback. */}
+          }
+        }))
+      }
     }
   } catch (cause: any) {
     logLocal('获取应用列表失败：' + String(cause), 'error')
@@ -340,12 +365,19 @@ function openDialog(data: DialogData) {
 }
 function closeDialog() { modal.value = null; modalInput.value = '' }
 watch(selected, () => {
+  installBoot.value = false
   installPassword.value = ''
   installAuthEnabled.value = false
   keepExistingAuth.value = true
   editAuthPassword.value = ''
   currentAuthKnown.value = false
   pendingInstall.value = null
+  udpState.value = null
+  udpError.value = ''
+  udpMAC.value = ''
+  udpNote.value = ''
+  udpReading.value = false
+  ++udpGeneration
   bootState.value = null
   bootError.value = ''
   ++bootGeneration
@@ -414,11 +446,35 @@ async function checkRelease() {
     showToast('已获取最新版本 v' + result.version)
   })
 }
+async function loadUDP() {
+  if (!selectedReady.value || !installed.value || preview || udpReading.value) return
+  const serial=selected.value, epoch=deviceEpoch, generation=++udpGeneration
+  udpReading.value=true
+  try {
+    const result=await invoke<UDPStatus>('read_udp',serial)
+    if(serial===selected.value&&epoch===deviceEpoch&&generation===udpGeneration){udpState.value=result;udpError.value=''}
+  } catch(cause){
+    if(serial===selected.value&&epoch===deviceEpoch&&generation===udpGeneration){udpState.value=null;udpError.value=String(cause instanceof Error?cause.message:cause)}
+  } finally {if(generation===udpGeneration)udpReading.value=false}
+}
+function udpChange(action:string, mac='', note='') {
+  if(!requireDevice()||!udpState.value||udpReading.value) return
+  if(action==='add'&&!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(mac)){showToast('请输入正确 MAC 地址','error');return}
+  const serial=selected.value,epoch=deviceEpoch
+  const labels:Record<string,string>={'add':'限制指定客户端 UDP','remove':'恢复指定客户端 UDP','clear':'清除本项目全部 UDP 规则','apply':'重新应用 UDP 规则','root-enable':'授权已有 Root 管理防火墙','root-disable':'关闭 Root 管理并清除规则'}
+  openDialog({serial,title:labels[action],description:action==='add'?'仅阻断该 MAC 在指定局域网接口转发的 UDP（IPv4/IPv6）。可能影响外部 DNS、游戏和音视频，不能保证 WebRTC 完全不泄露。'+mac:action==='root-enable'?'仅使用设备已有的 su 授权，可能需要在设备上确认。不会自动 Root、关闭系统加速或修改系统分区。':'只操作本项目规则，不会修改其他防火墙策略。',confirmText:'确认设置',onConfirm:async()=>{
+    ++udpGeneration
+    await work('正在修改设备 UDP 规则…',()=>invoke<UDPStatus>('configure_udp',serial,action,mac,note),result=>{
+      if(serial===selected.value&&epoch===deviceEpoch){udpState.value=result;udpError.value='';udpMAC.value='';udpNote.value=''}
+      showToast('设备规则操作完成，请检查规则状态及实际客户端流量','info')
+    })
+  }})
+}
 async function loadBoot() {
   if (!selected.value || !installed.value || preview) return
   const serial=selected.value, epoch=deviceEpoch, generation=++bootGeneration
   try {
-    const result=await invoke<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean}>('read_boot',serial)
+    const result=await invoke<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean;pending?:boolean;installed?:boolean}>('read_boot',serial)
     if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) { bootState.value=result; bootError.value='' }
   } catch (cause) {
     if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) { bootState.value=null; bootError.value=String(cause instanceof Error ? cause.message : cause) }
@@ -427,7 +483,7 @@ async function loadBoot() {
 function changeBoot(event: Event) {
   const checkbox=event.target as HTMLInputElement
   const enabled=checkbox.checked
-  checkbox.checked=Boolean(bootState.value?.enabled)
+  checkbox.checked=Boolean(bootState.value?.enabled||bootState.value?.pending)
   if(!requireDevice() || !bootState.value) return
   const serial=selected.value, epoch=deviceEpoch
   openDialog({serial,title:enabled?'启用设备开机自启':'关闭设备开机自启',
@@ -436,7 +492,7 @@ function changeBoot(event: Event) {
       ++bootGeneration
       await work('保存设备自启设置…',()=>invoke('configure_boot',serial,enabled),async()=>{
         if(selected.value===serial && epoch===deviceEpoch) await loadBoot()
-        showToast('设备自启设置已保存')
+        showToast(bootState.value?.pending?'等待在 Android 桌面完成一次连接检测':'设备自启设置已保存',bootState.value?.pending?'info':'success')
       })
     }})
 }
@@ -497,30 +553,32 @@ async function deploy(mode: 'online' | 'offline') {
   const serial = selected.value, epoch = deviceEpoch
   const ip = preferredIp.value
   if (!ip) { showToast('请填写设备实际局域网 IPv4', 'error'); return }
+  const bootRequested=installBoot.value
   const options = authOption()
   if (!options) return
+  const bootNotice=bootRequested?' 本次部署后将准备设备开机自启。':''
   const authNotice = options.confirmed ? (options.enabled ? ' 本次将明确替换该设备现有网页登录密码。' : ' 本次将关闭该设备已有密码保护，局域网访客可操作设备。') : ''
   if (mode === 'online') {
     openDialog({ serial, title: installed.value ? '升级网页桌面' : '部署网页桌面',
-      description: '将从项目 GitHub Release 下载 ARM64 安装包并验证 SHA256。部署时可能短暂中断现有服务。' + authNotice,
+      description: '将从项目 GitHub Release 下载 ARM64 安装包并验证 SHA256。部署时可能短暂中断现有服务。' + authNotice + bootNotice,
       destructive: options.confirmed && !options.enabled,
       confirmText: '确认部署', onConfirm: async () => {
-        await work('正在下载安装包并部署…', () => invoke<ResultInstall>('install_latest', serial, ip, options.enabled, options.password, options.confirmed), result => onInstalled(result, serial, epoch))
+        await work('正在下载安装包并部署…', () => invoke<ResultInstall>('install_latest', serial, ip, options.enabled, options.password, options.confirmed), result => onInstalled(result, serial, epoch,bootRequested))
       },
     })
   } else {
     let file = ''
     try { file = await invoke<string>('choose_local_zip') } catch (cause: any) { showToast(String(cause), 'error'); return }
     if (!file || epoch !== deviceEpoch || !targetValid(serial)) return
-    openDialog({ serial, title: '安装本地 ZIP', description: '本地安装包不会进行 GitHub 发布摘要校验，请确认文件来源可信。' + authNotice + '\n' + file,
+    openDialog({ serial, title: '安装本地 ZIP', description: '本地安装包不会进行 GitHub 发布摘要校验，请确认文件来源可信。' + authNotice + bootNotice + '\n' + file,
       destructive: options.confirmed && !options.enabled,
       confirmText: '继续安装', onConfirm: async () => {
-        await work('正在部署本地安装包…', () => invoke<ResultInstall>('install_local', serial, ip, file, options.enabled, options.password, options.confirmed), result => onInstalled(result, serial, epoch))
+        await work('正在部署本地安装包…', () => invoke<ResultInstall>('install_local', serial, ip, file, options.enabled, options.password, options.confirmed), result => onInstalled(result, serial, epoch,bootRequested))
       },
     })
   }
 }
-async function onInstalled(result: ResultInstall, serial: string, epoch: number) {
+async function onInstalled(result: ResultInstall, serial: string, epoch: number,bootRequested=false) {
   if (selected.value !== serial || deviceEpoch !== epoch) {
     logLocal('设备 ' + serial + ' 已完成部署 v' + result.version, 'success')
     showToast('设备 ' + serial + ' 已完成部署')
@@ -533,7 +591,13 @@ async function onInstalled(result: ResultInstall, serial: string, epoch: number)
   installPassword.value = ''
   keepExistingAuth.value = true
   void loadAuth()
-  void loadBoot()
+  installBoot.value=false
+  if(bootRequested){
+    try{
+      const status=await invoke<typeof bootState.value>('configure_boot',serial,true)
+      if(selected.value===serial&&epoch===deviceEpoch){bootState.value=status;deployTab.value='service'; if(pendingInstall.value){pendingInstall.value.bootPending=status?.pending;pendingInstall.value.bootMessage=status?.pending?'请打开网页桌面，在辅助组件中完成一次本机连接检测。检测成功后自动开启自启。':status?.enabled?'已开启设备开机自启，实际恢复需重启验证。':'未能确认自启已开启。'} if(status?.pending){showToast('网页服务已安装；请在 Android 桌面完成一次本机连接检测，自启随后自动开启','info');return}}
+    }catch(cause){if(pendingInstall.value)pendingInstall.value.bootMessage='网页服务已安装；自启准备失败：'+String(cause);showToast('网页服务已安装；自启准备失败：'+String(cause),'error');return}
+  }else{void loadBoot()}
   showToast('网页桌面 v' + result.version + ' 已安装')
 }
 function uninstall() {
@@ -740,6 +804,7 @@ watch(collapsed, v => {
   try { localStorage.setItem('awd-sidebar-collapsed', String(v)) } catch { /* ignored */ }
 })
 watch(current, page => {
+  if(page==='deployment') deployTab.value='install'
   if(page==='deployment') void loadBoot()
   deviceMenuOpen.value = false
   if (preview) return
@@ -1059,7 +1124,7 @@ watch(showSystem, () => {
             <div class="table-wrap">
               <table class="data-table"><thead><tr><th>软件包名</th><th>类型</th><th>状态</th><th class="align-right">管理</th></tr></thead>
                 <tbody><tr v-for="pkg in filteredApps" :key="pkg.name">
-                  <td><span class="app-symbol"><AppWindow :size="17" /></span><b class="package-name">{{ pkg.name }}</b></td>
+                  <td><span class="app-symbol"><img v-if="pkg.icon" :src="pkg.icon" alt="" style="width:100%;height:100%;object-fit:contain" @error="pkg.icon=''" /><AppWindow v-else :size="17" /></span><span><b class="package-name">{{ pkg.label || pkg.name }}</b><small v-if="pkg.label && pkg.label!==pkg.name" style="display:block;color:#8290a2">{{pkg.name}}</small></span></td>
                   <td><span class="tag tag-muted">{{ pkg.system ? '系统组件' : '普通应用' }}</span></td>
                   <td><span class="tag" :class="pkg.disabled ? 'tag-warn' : 'tag-success'">{{ pkg.disabled ? '已停用' : '已启用' }}</span></td>
                   <td class="align-right"><button class="table-action" :disabled="!!loading" @click="removeApplication(pkg)">
@@ -1073,8 +1138,11 @@ watch(showSystem, () => {
         </template>
 
         <template v-else-if="current === 'deployment'">
-          <div class="deployment-grid">
-            <section class="panel">
+          <div class="status-segments deploy-tabs" role="group" aria-label="部署功能分类">
+            <button v-for="tab in ([{id:'install',label:'安装与更新'},{id:'service',label:'服务设置'},{id:'network',label:'网络隐私'}] as const)" :key="tab.id" :class="{active:deployTab===tab.id}" :aria-pressed="deployTab===tab.id" type="button" @click="deployTab=tab.id">{{tab.label}}</button>
+          </div>
+          <div class="deployment-grid" :class="{'single-deploy':deployTab!=='install'}">
+            <section v-show="deployTab==='install'" class="panel">
               <div class="panel-head"><div><h2>部署网页桌面</h2><p>安装或更新设备端控制服务</p></div><span class="tag" :class="installed ? 'tag-success' : 'tag-muted'">{{ installedLabel }}</span></div>
               <div class="deploy-banner"><div class="deploy-banner-icon"><Monitor :size="30" /></div><div><strong>Android Web Desktop</strong><p>通过设备局域网浏览器查看和操作 Android 桌面。</p></div></div>
               <label class="field-label" for="ipField">设备监听地址</label>
@@ -1099,6 +1167,8 @@ watch(showSystem, () => {
               <p v-if="!safeNetworkAddresses.length && selectedReady" class="field-help network-warn">
                 未检测到设备的热点接口，请确认官方管理网关实际属于本设备，必要时手动填写。
               </p>
+              <label v-if="installState === 'absent'" class="auth-check"><input v-model="installBoot" type="checkbox" />安装后开启设备开机自启</label>
+              <p v-if="installState === 'absent' && installBoot" class="field-help">自动安装辅助组件；首次仍需在 Android 桌面完成本机 ADB 检测。</p>
               <div class="auth-setup">
                 <div class="auth-setup-head"><ShieldAlert :size="17" /><strong>网页登录设置</strong></div>
                 <label v-if="installed" class="auth-check"><input v-model="keepExistingAuth" type="checkbox" />升级时保留原来的网页登录设置</label>
@@ -1122,7 +1192,9 @@ watch(showSystem, () => {
                 <button class="btn btn-destructive-outline" :disabled="!selectedReady || !installed || !!loading" @click="uninstall"><Trash2 :size="15" />卸载</button></div>
             </section>
             <section class="panel">
-              <div class="panel-head"><div><h2>版本与更新</h2><p>检查来自 GitHub 的最新稳定版本</p></div><span class="tag tag-muted">手动更新</span></div>
+              <p v-if="!installed && deployTab!=='install'" class="field-help">请先部署设备端网页服务。</p>
+              <div v-show="deployTab==='install'">
+<div class="panel-head"><div><h2>版本与更新</h2><p>检查来自 GitHub 的最新稳定版本</p></div><span class="tag tag-muted">手动更新</span></div>
               <div class="version-card">
                 <small>已安装版本</small><strong>{{ installedLabel }}</strong>
                 <span>{{ installed ? '当前设备已部署' : '尚未检测到部署' }}</span>
@@ -1137,15 +1209,39 @@ watch(showSystem, () => {
                 <pre>{{ release.notes || '暂无更新说明' }}</pre>
               </div>
               <div class="note-card"><Info :size="18" /><p>下载时校验 SHA256；新版服务未通过健康检查时，将尝试恢复上一版本。</p></div>
-              <div v-if="installed" class="auth-existing">
+              </div>
+              <div v-if="installed" v-show="deployTab==='service'" class="auth-existing">
                 <div class="separator"></div>
                 <div class="panel-head"><div><h2>设备开机自启</h2><p>与网页控制台同步</p></div></div>
-                <label class="auth-check"><input type="checkbox" :checked="bootState?.enabled || false" :disabled="!bootState || !selectedReady || !!loading || (!bootState.prepared && !bootState.enabled)" @change="changeBoot" />启用设备开机自启</label>
-                <p class="field-help">{{ !bootState ? (bootError ? '读取自启状态失败：' + bootError : '未能读取自启状态，请升级设备服务或刷新。') : bootState.prepared ? (bootState.restored ? '本次开机已有恢复成功记录。' : '辅助组件已连接；实际自启效果需重启验证。') : '尚未完成辅助组件授权。' }}</p>
-                <button class="btn btn-outline full-button" :disabled="!bootState || !selectedReady || !!loading" @click="prepareBoot">安装或打开开机辅助组件</button>
+                <label class="auth-check"><input type="checkbox" :checked="bootState?.enabled || bootState?.pending || false" :disabled="!bootState || !selectedReady || !!loading" @change="changeBoot" />启用设备开机自启</label>
+                <p class="field-help">{{ !bootState ? (bootError ? '读取自启状态失败：' + bootError : '未能读取自启状态，请升级设备服务或刷新。') : bootState.pending ? '等待在 Android 桌面完成一次本机连接检测；成功后自动开启。' : bootState.prepared ? (bootState.restored ? '本次开机已有恢复成功记录。' : '辅助组件已连接；实际自启效果需重启验证。') : '尚未完成辅助组件授权。' }}</p>
+                <button class="btn btn-outline full-button" :disabled="!bootState || !selectedReady || !!loading" @click="prepareBoot">继续开机自启设置</button>
                 <button class="btn btn-outline full-button" :disabled="!selectedReady || !!loading" @click="loadBoot">刷新自启状态</button>
               </div>
-              <div v-if="installed" class="auth-existing">
+              <div v-if="installed" v-show="deployTab==='network'" class="auth-existing">
+                <div class="separator"></div>
+                <div class="panel-head"><div><h2>客户端 UDP 限制</h2><p>网络隐私 · IPv4 / IPv6</p></div></div>
+                <p class="field-help">默认无规则；只限制指定 MAC 的转发 UDP，不保证阻止所有 WebRTC 泄露。局域网 DNS/DHCP 不受 FORWARD 规则直接影响。</p>
+                <button class="btn btn-outline full-button" :disabled="!selectedReady || !!loading || udpReading" @click="loadUDP">{{ udpReading ? '检测中…' : '检测防火墙及客户端' }}</button>
+                <p v-if="udpError" class="field-help network-warn">{{ udpError }}</p>
+                <template v-if="udpState">
+                  <p class="field-help">{{ udpState.reason }}</p><p class="field-help">{{ udpState.offload }}</p>
+                  <button v-if="udpState.root_available && !udpState.root_enabled && !udpState.supported" class="btn btn-outline full-button" :disabled="!!loading" @click="udpChange('root-enable')">授权已有 Root</button>
+                  <button v-if="udpState.root_enabled" class="btn btn-outline full-button" :disabled="!!loading" @click="udpChange('root-disable')">关闭 Root 管理并清除规则</button>
+                  <template v-if="udpState.supported">
+                    <div class="field-label">已发现邻居（不等于完整在线列表）</div>
+                    <div id="udpPeers" class="udp-peers" style="max-height: 160px; overflow-y: auto"><button v-for="p in udpState.peers" :key="p.mac" type="button" class="btn btn-outline full-button" :aria-pressed="udpMAC===p.mac" :disabled="!!loading || udpReading" @click="udpMAC=p.mac">{{p.ip}} · {{p.mac}}</button></div>
+                    <label class="field-label" for="udpMAC">客户端 MAC</label><input id="udpMAC" v-model="udpMAC" class="auth-field" placeholder="AA:BB:CC:DD:EE:FF" maxlength="17" />
+                    <label class="field-label" for="udpNote">备注（可选）</label><input id="udpNote" v-model="udpNote" class="auth-field" maxlength="40" placeholder="例如 iPhone" />
+                    <button class="btn btn-outline full-button" :disabled="!!loading || udpReading || !udpMAC" @click="udpChange('add',udpMAC,udpNote)">添加 UDP 限制</button>
+                  </template>
+                  <p class="field-help">{{ udpState.targets.length ? (udpState.installed ? '内核规则一致（待实际流量验证）' : '规则未完全生效，请检查') : '未配置限制' }}</p>
+                  <div v-for="t in udpState.targets" :key="t.mac" class="note-card"><div><strong>{{t.note || t.mac}}</strong><p>{{t.mac}} · {{t.interface}}</p><p>命中：IPv4 {{udpState.counts['iptables/'+t.mac] ?? '未知'}} / IPv6 {{udpState.counts['ip6tables/'+t.mac] ?? '未知'}}</p><button class="btn btn-outline" :disabled="!!loading || udpReading" @click="udpChange('remove',t.mac)">解除限制</button></div></div>
+                  <button class="btn btn-outline full-button" :disabled="!!loading || udpReading || !udpState.supported" @click="udpChange('apply')">重新应用已保存规则</button>
+                  <button class="btn btn-outline full-button" :disabled="!!loading || udpReading" @click="udpChange('clear')">清除本项目 UDP 规则</button>
+                </template>
+              </div>
+              <div v-if="installed" v-show="deployTab==='service'" class="auth-existing">
                 <div class="separator"></div>
                 <div class="panel-head"><div><h2>修改现有网页密码</h2><p>无需重新下载 APK 或重装控制台</p></div>
                   <span class="tag" :class="currentAuthEnabled ? 'tag-success' : 'tag-muted'">{{ currentAuthKnown ? (currentAuthEnabled ? '已开启' : '无需登录') : '检查中' }}</span></div>
@@ -1251,6 +1347,8 @@ watch(showSystem, () => {
         <div class="result-field"><small>访问地址</small><div><b>{{ pendingInstall.url }}</b><button @click="copyText(pendingInstall.url)"><Copy :size="15" /></button></div></div>
         <div v-if="pendingInstall.password" class="result-field"><small>网页登录密码</small><div><b>{{ pendingInstall.password }}</b><button @click="copyText(pendingInstall.password)"><Copy :size="15" /></button></div></div>
         <div v-else class="result-field"><small>网页登录</small><div><b>{{ pendingInstall.auth_kept ? '保留现有设置' : '无需密码' }}</b></div></div>
+        <p v-if="pendingInstall.bootMessage" class="field-help">{{pendingInstall.bootMessage}}</p>
+        <button v-if="pendingInstall.bootPending" class="btn btn-outline full-button" @click="pendingInstall=null;openWeb()">打开网页完成自启设置</button>
         <button class="btn btn-primary full-button" @click="pendingInstall = null">完成</button>
       </div>
     </div>

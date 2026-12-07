@@ -370,3 +370,6 @@ h1 { font-size: 26px; line-height: 1.18; letter-spacing: -.9px; color: #1d2737; 
 .apk-fields .input-with-icon{flex:1 1 260px}
 .apk-feedback{display:flex;align-items:center;gap:8px;color:#52647c;font-size:12px;overflow-wrap:anywhere;margin-top:10px}
 .brand-icon img{width:36px;height:36px;display:block}
+
+.deploy-tabs{margin:0 0 16px;width:max-content;max-width:100%;flex-wrap:wrap}
+.deployment-grid.single-deploy{grid-template-columns:minmax(0,1fr);max-width:880px}

@@ -22,6 +22,14 @@ if(login){
   }catch(err){byId('loginError').textContent=err.message;submit.disabled=false;}
  });
 }else{
+ let activeView='desktop';
+ document.querySelectorAll('.view-nav button').forEach(button=>button.addEventListener('click',()=>{
+  const view=button.dataset.view;if(!['desktop','apps','network','status','settings'].includes(view))return;
+  activeView=view;byId('workspace').className='workspace view-'+view;
+  document.querySelectorAll('.view-nav button').forEach(b=>{if(b===button)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+  if(view==='desktop')void capture();
+  window.scrollTo(0,0);
+ }));
  const toast=message=>{
   const el=byId('toast');el.textContent=message;el.classList.add('show');
   clearTimeout(window._toastTimeout);window._toastTimeout=setTimeout(()=>el.classList.remove('show'),4500);
@@ -30,6 +38,16 @@ if(login){
  let refreshing=false,frameUrl='',startPoint=null,apps=[],availableVersion='';
  const appDetails=new Map();
  let detailsGeneration=0, renderQueued=false, appListGeneration=0, appsTruncated=false, appsError="";
+ let appMenuPackage='',appPress=null,appRenderDeferred=false,suppressLaunchPackage='';
+ function endAppPress(){
+  if(appPress){clearTimeout(appPress.timer);appPress=null}
+  if(appRenderDeferred){appRenderDeferred=false;scheduleAppsRender()}
+ }
+ window.addEventListener('pointerup',endAppPress,true);
+ window.addEventListener('pointercancel',endAppPress,true);
+ window.addEventListener('pointermove',e=>{
+  if(appPress&&(Math.abs(e.clientX-appPress.x)>12||Math.abs(e.clientY-appPress.y)>12))endAppPress()
+ },true);
  function scheduleAppsRender(){
   if(renderQueued)return;
   renderQueued=true;
@@ -114,14 +132,56 @@ if(login){
  byId('apkChoose').addEventListener('click',()=>byId('apkFile').click());
  byId('apkFile').addEventListener('change',e=>{const file=e.target.files[0];e.target.value='';if(file)void installAPK(file,true)});
  void loadAPKConfig();
+ let udpBusy=false,udpState=null;
+ function renderUDP(s){
+  udpState=s;
+  byId('udpMode').textContent=s.targets.length?(s.installed?'规则一致 · 待流量验证':'规则不一致'):'未配置限制';
+  byId('udpHint').textContent=s.reason+(s.root_available&&!s.root_enabled&&!s.supported?'；可在 Windows 管理器授权已有 Root。':'');
+  byId('udpOffload').textContent=s.offload;
+  byId('udpFields').hidden=!s.supported;
+  byId('udpActions').hidden=false;
+  byId('udpApply').disabled=udpBusy||!s.supported;
+  byId('udpClear').disabled=udpBusy;
+  byId('udpAdd').disabled=udpBusy;
+  const peers=byId('udpPeer');peers.replaceChildren(new Option('手动输入',''));
+  for(const p of s.peers)peers.add(new Option(p.ip+' · '+p.mac,p.mac));
+  const targets=byId('udpTargets');targets.replaceChildren();
+  for(const t of s.targets){
+   const row=document.createElement('div'),name=document.createElement('p'),count=document.createElement('p'),button=document.createElement('button');
+   name.textContent=(t.note?t.note+' · ':'')+t.mac+' · '+t.interface;
+   count.textContent='命中：IPv4 '+(s.counts['iptables/'+t.mac]??'未知')+' / IPv6 '+(s.counts['ip6tables/'+t.mac]??'未知');
+   button.type='button';button.className='light';button.textContent='解除 '+t.mac;button.disabled=udpBusy;
+   button.addEventListener('click',()=>void changeUDP('remove',t.mac));row.append(name,count,button);targets.append(row);
+  }
+ }
+ async function refreshUDP(){
+  if(udpBusy)return;udpBusy=true;byId('udpRefresh').disabled=true;
+  try{const s=await api('/api/udp/config');udpBusy=false;renderUDP(s)}
+  catch(e){udpState=null;byId('udpMode').textContent='检测失败';byId('udpHint').textContent=e.message;byId('udpFields').hidden=true;byId('udpActions').hidden=true;byId('udpTargets').replaceChildren()}
+  finally{udpBusy=false;byId('udpRefresh').disabled=false}
+ }
+ async function changeUDP(action,mac='',note=''){
+  if(udpBusy||!udpState)return;
+  if(action==='add'&&!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(mac)){toast('请输入有效 MAC 地址');return}
+  if(!confirm(action==='add'?'限制 '+mac+' 的转发 UDP？可能影响正常应用，实际防泄露需验证。':'确认修改本项目 UDP 规则？'))return;
+  udpBusy=true;byId('udpRefresh').disabled=true;renderUDP(udpState);
+  try{const s=await api('/api/udp/config','POST',{action,mac,note});udpBusy=false;renderUDP(s);toast('规则操作完成，请验证客户端流量')}
+  catch(e){toast(e.message)}
+  finally{udpBusy=false;await refreshUDP()}
+ }
+ byId('udpRefresh').addEventListener('click',()=>void refreshUDP());
+ byId('udpPeer').addEventListener('change',e=>{byId('udpMAC').value=e.target.value});
+ byId('udpAdd').addEventListener('click',()=>void changeUDP('add',byId('udpMAC').value.trim(),byId('udpNote').value.trim()));
+ byId('udpApply').addEventListener('click',()=>void changeUDP('apply'));
+ byId('udpClear').addEventListener('click',()=>void changeUDP('clear'));
  const bootToggle=byId('bootToggle');
  let bootBusy=false,bootState=null,bootGeneration=0;
  function renderBoot(state){
   bootState=state;
-  bootToggle.checked=state.enabled;
-  bootToggle.disabled=bootBusy||(!state.prepared&&!state.enabled);
-  byId('bootMode').textContent=state.enabled?(state.prepared?(state.restored?'本次开机恢复成功':'已设置 · 待重启验证'):'已设置 · 辅助组件不可用'):'已关闭';
-  byId('bootHint').textContent=state.prepared?'已完成辅助组件连接验证；实际开机恢复取决于固件及本机 ADB。':'请在 Windows 管理器安装开机辅助组件并完成授权。';
+  bootToggle.checked=state.enabled||state.pending;
+  bootToggle.disabled=bootBusy;
+  byId('bootMode').textContent=state.pending?'等待首次连接检测':state.enabled?(state.prepared?(state.restored?'本次开机恢复成功':'已设置 · 待重启验证'):'已设置 · 辅助组件不可用'):'已关闭';
+  byId('bootHint').textContent=state.pending?'请在 Android 桌面点击授权并检测本机连接，成功后自动开启。':state.prepared?'已完成辅助组件连接验证；实际开机恢复取决于固件及本机 ADB。':'开启时会自动安装或打开辅助组件，首次需完成本机 ADB 检测。';
  }
  async function refreshBoot(){
   if(bootBusy)return;
@@ -134,7 +194,7 @@ if(login){
   const enabled=bootToggle.checked;
   if(enabled&&!confirm('确认在设备重启后自动启动网页桌面？需要已授权的本机 ADB。')){renderBoot(bootState);return}
   bootBusy=true;++bootGeneration;bootToggle.disabled=true;
-  try{renderBoot(await api('/api/boot/config','POST',{enabled}));toast(enabled?'已保存自启设置，实际效果需重启验证':'已关闭开机自启')}
+  try{const result=await api('/api/boot/config','POST',{enabled});renderBoot(result);if(result.pending)document.querySelector('.view-nav button[data-view=desktop]').click();toast(result.pending?'等待完成本机连接检测':enabled?'已保存自启设置，实际效果需重启验证':'已关闭开机自启')}
   catch(e){toast(e.message)}
   finally{bootBusy=false;await refreshBoot()}
  });
@@ -262,6 +322,7 @@ if(login){
  });
  screen.addEventListener('pointercancel',()=>{startPoint=null;});
  function renderApps(){
+  if(appPress){appRenderDeferred=true;return}
   const container=byId('appList');container.replaceChildren();
   const match=byId('searchApps').value.trim().toLowerCase();
   const visible=apps.filter(pkg=>{
@@ -297,10 +358,29 @@ if(login){
     copy.append(sub);
    }
    b.append(icon,copy);
+   const row=document.createElement('div');row.className='app-row';
+   const more=document.createElement('button');more.type='button';more.className='app-more';more.textContent='⋯';more.setAttribute('aria-label','管理 '+label);
+   const menu=document.createElement('div');menu.className='app-menu';menu.hidden=appMenuPackage!==pkg;
+   const remove=document.createElement('button');remove.type='button';remove.className='light';remove.textContent='卸载 '+label;
+   remove.addEventListener('click',async()=>{
+    appMenuPackage='';menu.hidden=true;
+    if(!confirm('确认卸载 '+label+'（'+pkg+'）？可能删除应用数据。'))return;
+    if(await control('uninstall',{package:pkg,confirm:pkg})){toast('应用已卸载：'+label);await loadApps(true)}
+   });
+   menu.append(remove);
+   const openMenu=()=>{appMenuPackage=pkg;for(const el of container.querySelectorAll('.app-menu'))el.hidden=true;menu.hidden=false};
+   b.addEventListener('pointerdown',e=>{
+    if(e.button!==0)return;
+    endAppPress();suppressLaunchPackage='';
+    appPress={x:e.clientX,y:e.clientY,timer:setTimeout(()=>{suppressLaunchPackage=pkg;openMenu()},550)};
+   });
+   b.addEventListener('contextmenu',e=>{e.preventDefault();endAppPress();suppressLaunchPackage=pkg;openMenu()});
+   more.addEventListener('click',openMenu);
    b.addEventListener('click',async()=>{
+    if(suppressLaunchPackage===pkg){suppressLaunchPackage='';return}
     if(await control('launch',{package:pkg}))toast('已发送启动命令：'+label);
    });
-   container.append(b);
+   row.append(b,more,menu);container.append(row);
   }
  }
  async function enrichApps(list){
@@ -332,6 +412,7 @@ if(login){
    const r=await api('/api/apps'+(force?'?refresh=1':''));
    if(generation!==appListGeneration)return;
    apps=(r.packages||[]).filter(pkg=>typeof pkg==='string');
+   if(!apps.includes(appMenuPackage))appMenuPackage='';
    appsTruncated=Boolean(r.truncated);appsError='';
    for(const [pkg,meta] of appDetails)if(force||!apps.includes(pkg)||Date.now()-meta.checked>=(meta.hasIcon?600000:30000))appDetails.delete(pkg);
    renderApps();void enrichApps(apps);
@@ -397,6 +478,6 @@ if(login){
   catch(err){toast(err.message);button.disabled=false;}
  });
  status();loadApps();setInterval(()=>void loadApps(),60000);capture();void probeVnc();void refreshAuth();void refreshMetrics();
- setInterval(capture,1500);setInterval(status,12000);setInterval(refreshMetrics,5000);
+ setInterval(()=>{if(activeView==='desktop')void capture()},1500);setInterval(status,12000);setInterval(refreshMetrics,5000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)capture()});
 }

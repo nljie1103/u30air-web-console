@@ -12,10 +12,10 @@
     <script>
     (() => {
       const methods = [
-        'environment','list_devices','device_info','list_apps','get_logs',
+        'environment','list_devices','device_info','list_apps','app_metadata','get_logs',
         'clear_logs','connect','set_adb_path','choose_adb','choose_local_zip','choose_apk',
         'install_application','install_official_adb','check_release','install_latest',
-        'install_local','read_auth','configure_auth','read_boot','configure_boot','setup_boot_helper','uninstall','uninstall_app',
+        'install_local','read_auth','configure_auth','read_udp','configure_udp','read_boot','configure_boot','setup_boot_helper','uninstall','uninstall_app',
         'set_system_app','reboot','poweroff','open_web'
       ];
       function connect() {
@@ -37,9 +37,9 @@
         };
         try {
           await wait(()=>window.pywebview?.api && document.querySelectorAll('.nav-item').length===6);
-          for(const name of ['read_boot','configure_boot','setup_boot_helper']){
+          for(const name of ['read_boot','configure_boot','setup_boot_helper','read_udp','configure_udp','app_metadata']){
             if(typeof window.pywebview.api[name]!=='function')throw Error('缺少自启 RPC: '+name);
-            const args=name==='configure_boot'?['',false]:[''];
+            const args=name==='configure_boot'?['',false]:name==='configure_udp'?['','clear']:name==='app_metadata'?['','com.example.app']:[''];
             try { await window.pywebview.api[name](...args);throw Error('unexpected success: '+name); }
             catch(e){
               if(/unexpected success|不允许的管理接口|not a function|unknown method/i.test(String(e)))throw e;

@@ -41,7 +41,7 @@ class TestDeviceTransaction(unittest.TestCase):
         cls.binary = cls.root / "desktopd"
         cls.helper = cls.root / "maintenance"
         subprocess.run(["go","build","-ldflags",f"-X main.version={VERSION}","-o",str(cls.binary),"."],cwd=SOURCE,check=True,timeout=120)
-        subprocess.run(["go","build","-o",str(cls.helper),"maintenance_tool.go","device_job.go","transaction.go","cli_deploy.go","service.go","auth_config.go","boot.go"],cwd=SOURCE,check=True,timeout=120)
+        subprocess.run(["go","build","-o",str(cls.helper),"maintenance_tool.go","device_job.go","transaction.go","cli_deploy.go","service.go","auth_config.go","boot.go","udp_policy.go"],cwd=SOURCE,check=True,timeout=120)
 
     def setUp(self):
         self.testdir = Path(tempfile.mkdtemp(dir=self.root))

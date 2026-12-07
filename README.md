@@ -13,7 +13,7 @@
 [![Windows](https://img.shields.io/badge/Windows-x64-334155?style=for-the-badge)](https://github.com/nljie1103/u30air-web-console/releases/latest)
 [![Android](https://img.shields.io/badge/Android-ARM64-16a34a?style=for-the-badge)](https://github.com/nljie1103/u30air-web-console/releases/latest)
 
-**[下载便携版](https://github.com/nljie1103/u30air-web-console/releases/latest/download/AndroidWebDesktopManager-Portable.zip)** · **[下载独立 EXE](https://github.com/nljie1103/u30air-web-console/releases/latest/download/AndroidWebDesktopManager.exe)** · **[设备端安装包](https://github.com/nljie1103/u30air-web-console/releases/latest/download/android-web-desktop-arm64.zip)**
+**[下载独立 EXE](https://github.com/nljie1103/u30air-web-console/releases/latest/download/AndroidWebDesktopManager.exe)** · **[设备端安装包](https://github.com/nljie1103/u30air-web-console/releases/latest/download/android-web-desktop-arm64.zip)**
 
 </div>
 
@@ -67,8 +67,7 @@
 
 | 文件 | 用途 |
 |:---|:---|
-| [Windows 便携版 ZIP](https://github.com/nljie1103/u30air-web-console/releases/latest/download/AndroidWebDesktopManager-Portable.zip) | 推荐：完整解压后运行 EXE |
-| [Windows 独立 EXE](https://github.com/nljie1103/u30air-web-console/releases/latest/download/AndroidWebDesktopManager.exe) | 单文件启动，自动释放内置业务后端 |
+| [Windows 独立 EXE](https://github.com/nljie1103/u30air-web-console/releases/latest/download/AndroidWebDesktopManager.exe) | 推荐：直接运行单文件 EXE，自动释放内置业务后端 |
 | [Android ARM64 ZIP](https://github.com/nljie1103/u30air-web-console/releases/latest/download/android-web-desktop-arm64.zip) | 设备端服务与命令行部署脚本 |
 
 1. 打开 Windows 管理器；如未发现 ADB，点击「一键安装 ADB」，自动下载 Google 官方工具，无需修改 PATH。
@@ -132,17 +131,30 @@ Windows 中进入「应用管理 → APK 安装器」。网页端先启用「APK
 
 网页端重启及关机需要确认。设备彻底关机后热点也会断开，不能依靠网页重新开机。
 
+### 客户端 UDP 限制（可选）
+
+在 Windows「部署与更新」或网页的「客户端 UDP 限制」中检测防火墙，选择邻居或手动输入客户端 MAC，并添加/解除单独规则。默认无规则。仅限制网页监听地址所在局域网接口进入 FORWARD 的 IPv4/IPv6 UDP，不清空防火墙、不修改默认策略；发往路由器本机的 DNS/DHCP 不直接经过这些规则。外部 DNS、QUIC、音视频、游戏等 UDP 流量可能受影响。
+
+- 需要现有防火墙修改权限（CAP_NET_ADMIN）与 IPv4/IPv6 MAC 匹配支持。普通 ADB Shell 如无权限，功能不会启用；可从 Windows 显式授权设备已有的 su 工具，不自动 Root。网页防火墙管理必须开启访问密码，不提供 Root 授权入口。
+- 两端使用同一设备配置。命中数为内核规则计数，可能在规则重建或重启后清零；邻居缓存不代表完整在线设备列表。随机 MAC 变化后需重新设置。
+- 服务就绪后尝试在维护锁内恢复保存的规则（开机期间可能有未限制的短暂窗口，不是网络 kill switch）；开机恢复依赖设备自启成功与防火墙权限。若热点接口改变，先解除旧规则再迁移；降级前清除规则并关闭 Root 管理。卸载会尝试安全清除本项目规则，失败时拒绝卸载以保留恢复入口。
+- Android 硬件/eBPF 转发、厂商私有加速和 TCP WebRTC 可能不经过这些规则。仅显示规则安装一致及计数，不保证完全防泄露；须用实际客户端测试。项目不会自动关闭系统加速。
+
+### 应用与界面
+
+网页使用左侧功能分类栏，移动端改为顶部横向分类。普通应用支持长按、右键或「⋯」菜单卸载；系统应用不通过网页卸载。Windows 读取真实 Android 应用名称和图标，并在无法读取时保留包名。正式独立 EXE 内置轻量图标读取组件，未部署网页服务也可尝试获取图标。Windows「部署与更新」分为安装与更新、服务设置、网络隐私。
+
 ### 设备开机自启
 
-默认关闭；不要求 Root。启用的是 Android 设备的网页桌面服务，不是 Windows 客户端开机启动。
+默认关闭；启用的是 Android 设备上的网页服务，不是 Windows 客户端。
 
-1. 在 Windows「部署与更新」安装或打开开机辅助组件（Android 安装包中也附带 `awd-boot-helper.apk`）。
-2. 在设备屏幕或远程桌面中打开辅助组件，点击「授权并检测本机连接」。组件只连接既有的本机 ADB（127.0.0.1:5555），如出现 Android 系统授权提示，需由设备所有者亲自确认。
-3. 返回 Windows 或 8765 网页，刷新自启状态后开启「设备开机自启」。两个入口读取同一设备端配置，关闭不会停止当前服务。
-4. 重启 Android，确认原监听地址恢复并查看本次开机恢复记录。
+- 首次部署可勾选「安装后开启设备开机自启」。已有设备可直接从 Windows「部署与更新 → 服务设置」或网页「服务设置」开启；服务自动准备随程序内置的签名辅助 APK。
+- 尚未完成本机连接检测时，开关进入等待状态，Android 会打开辅助组件。在组件中完成一次连接检测；如出现 Android 调试授权提示，由设备所有者亲自确认。检测通过后自动完成本次开启请求，无需再开一次开关。
+- 已验证的同一辅助组件会被复用，更新网页服务不会主动清除授权或自启配置。关闭自启只取消以后启动，不会关闭当前网页服务。重启 Android 后核实实际恢复记录。
 
 > [!IMPORTANT]
-> 无 Root 的开机启动取决于固件、系统开机广播、后台运行限制以及本机 ADB 在重启后是否继续可用。仅有 USB 调试或普通无线配对并不代表支持固定的本机 ADB 端口。项目不会自动开放 ADB、绕过授权或修改系统分区；不应将 ADB 端口暴露到不可信网络。若辅助组件被强行停止、清除数据、系统撤销授权或设备地址发生变化，可能需要重新授权或部署。卸载网页服务会删除自启配置；可在 Android 应用管理中另行卸载辅助 APK。
+> 无 Root 自启取决于固件、开机广播及重启后既有本机 ADB（127.0.0.1:5555）是否可用。系统通知授权不等于 ADB 授权；项目不会自动开启调试或绕过系统授权。不要将 ADB 暴露到不可信网络。辅助组件被强行停止、清除数据或系统撤销授权后可能需要重新检测。卸载网页服务会删除自启配置；辅助 APK 可以在关闭自启后单独卸载。
+
 
 ### 升级与卸载
 
@@ -234,7 +246,7 @@ $env:GOARCH = "arm64"
 $env:CGO_ENABLED = "0"
 Push-Location web-console
 try {
-    go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go boot.go
+    go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go boot.go udp_policy.go
     if ($LASTEXITCODE -ne 0) { throw "Android maintenance helper build failed" }
 } finally {
     Pop-Location

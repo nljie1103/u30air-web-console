@@ -50,12 +50,13 @@ try {
   await page.addInitScript(() => {
     window.__calls = [];
     window.__bootState={enabled:false,prepared:false,restored:false};
+    window.__udpState={supported:false,installed:false,root_available:true,root_enabled:false,reason:'Permission denied',offload:'流量待验证',interface:'br0',targets:[],peers:[{ip:'192.168.0.2',mac:'02:11:22:33:44:55',interface:'br0'}],counts:{}};
     window.__devices = [{serial:"U30-AIR-TEST",state:"device"},{serial:"192.168.0.8:5555",state:"offline"}];
     const capture = (name, response) => async (...args) => {
       window.__calls.push({name,args});return response;
     };
     const mockBackend = {
-      environment: capture('environment',{version:'3.0.3',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
+      environment: capture('environment',{version:'3.0.4',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
       list_devices: async () => {window.__calls.push({name:'list_devices',args:[]});return window.__devices},
       device_info: async serial => { const data = await capture('device_info',{
         brand:'ZTE',model:'U30 Air',manufacturer:'ZTE',android:'13',
@@ -63,18 +64,22 @@ try {
         ips:['192.168.0.1'],preferred_ip:'192.168.0.1',
         installed_version:'2.5.0',listening_address:'192.168.0.1:9000',
         network_addresses:[{ip:'192.168.0.1',interface:'br0',role:'热点/局域网'}],
-      })(serial); return serial==='SECOND-DEVICE' ? {...data,installed_version:null,install_state:'unknown',listening_address:''} : {...data,install_state:'installed'} },
+      })(serial); return serial==='NEW-DEVICE' ? {...data,installed_version:null,install_state:'absent',listening_address:''} : serial==='SECOND-DEVICE' ? {...data,installed_version:null,install_state:'unknown',listening_address:''} : {...data,install_state:'installed'} },
+      read_udp:async serial=>{window.__calls.push({name:'read_udp',args:[serial]});return structuredClone(window.__udpState)},
+      configure_udp:async(serial,action,mac,note)=>{window.__calls.push({name:'configure_udp',args:[serial,action,mac,note]});const s=window.__udpState;if(action==='root-enable'){s.root_enabled=true;s.supported=true;s.installed=true;s.reason='MAC 匹配检查通过'}if(action==='add'){s.targets.push({mac,note,interface:'br0'});s.installed=true}if(action==='remove'||action==='clear')s.targets=s.targets.filter(t=>action!=='clear'&&t.mac!==mac);return structuredClone(s)},
       read_boot:async serial=>{window.__calls.push({name:'read_boot',args:[serial]});return {...window.__bootState}},
-      configure_boot:async(serial,enabled)=>{window.__calls.push({name:'configure_boot',args:[serial,enabled]});window.__bootState.enabled=enabled;return {...window.__bootState}},
+      configure_boot:async(serial,enabled)=>{window.__calls.push({name:'configure_boot',args:[serial,enabled]});window.__bootState.pending=enabled&&!window.__bootState.prepared;window.__bootState.enabled=enabled&&window.__bootState.prepared;return {...window.__bootState}},
       setup_boot_helper:capture('setup_boot_helper','请完成本机授权'),
       read_auth:capture('read_auth',{enabled:true,configured:true}),
       configure_auth:capture('configure_auth',{enabled:false,message:'saved'}),
       list_apps:capture('list_apps',[{name:'com.v2ray.ang',system:false,disabled:false}]),
+      app_metadata:async(serial,name)=>({name,label:'v2rayNG',icon:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg=='}),
       poweroff:capture('poweroff','ok'), reboot:capture('reboot','ok'), open_web:capture('open_web','http://192.168.0.1:9000'),
       choose_apk:capture('choose_apk','C:/Downloads/test.apk'),
       install_application:capture('install_application','Success'),
       get_logs:capture('get_logs',[]), clear_logs:capture('clear_logs',true),
-      check_release:capture('check_release',{version:'3.0.3',notes:'视觉恢复验证'}),
+      install_latest:capture('install_latest',{url:'http://192.168.0.1:8765',version:'3.0.4',password:'',auth_kept:false}),
+      check_release:capture('check_release',{version:'3.0.4',notes:'视觉恢复验证'}),
       install_official_adb:capture('install_official_adb','C:\\Android\\adb.exe'),
     };
     // Exercise the production RPC adapter instead of replacing its API.
@@ -90,7 +95,7 @@ try {
   assert.equal(await page.locator('button.nav-item').count(),6);
   const sidebarColor = await page.locator('.sidebar').evaluate(el=>getComputedStyle(el).backgroundColor);
   assert.equal(sidebarColor,'rgb(255, 255, 255)');
-  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.3'),true);
+  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.4'),true);
   console.log('PASS restored original shadcn-style sidebar and four dashboard cards');
 
   await page.locator('.sidebar-toggle').click();
@@ -111,33 +116,55 @@ try {
   await page.locator('#ipField').waitFor();
   assert.equal(await page.locator('#ipField').inputValue(),'192.168.0.1');
   await page.locator('.auth-setup').waitFor();
+  await page.getByRole('button',{name:'服务设置',exact:true}).click();
   const bootToggle=page.getByRole('checkbox',{name:'启用设备开机自启'});
   await bootToggle.waitFor();
-  assert(await bootToggle.isDisabled());
+  await page.waitForFunction(()=>!Array.from(document.querySelectorAll('label')).find(e=>e.textContent.includes('启用设备开机自启')).querySelector('input').disabled);
   await page.waitForFunction(()=>window.__calls.some(c=>c.name==='read_boot'&&c.args[0]==='U30-AIR-TEST'));
-  await page.getByRole('button',{name:'安装或打开开机辅助组件'}).click();
+  await page.getByRole('button',{name:'继续开机自启设置'}).click();
   await page.getByRole('dialog',{name:'安装开机辅助组件'}).getByRole('button',{name:'安装辅助组件'}).click();
   await page.waitForFunction(()=>window.__calls.some(c=>c.name==='setup_boot_helper'&&c.args[0]==='U30-AIR-TEST'));
   await page.getByRole('button',{name:'刷新自启状态'}).waitFor();
 
-  await page.evaluate(()=>{window.__bootState.prepared=true});
-  await page.getByRole('button',{name:'刷新自启状态'}).click();
-  await page.waitForFunction(()=>!Array.from(document.querySelectorAll('label')).find(e=>e.textContent.includes('启用设备开机自启')).querySelector('input').disabled);
   await bootToggle.click();
   await page.getByRole('dialog',{name:'启用设备开机自启'}).getByRole('button',{name:'确认设置'}).click();
   await page.waitForFunction(()=>window.__calls.some(c=>c.name==='configure_boot'&&c.args[0]==='U30-AIR-TEST'&&c.args[1]===true));
+  await page.getByText('等待在 Android 桌面完成一次本机连接检测；成功后自动开启。',{exact:true}).waitFor();
+  await page.evaluate(()=>{window.__bootState.prepared=true;window.__bootState.enabled=true;window.__bootState.pending=false});
+  await page.getByRole('button',{name:'刷新自启状态'}).click();
+  await page.getByText('辅助组件已连接；实际自启效果需重启验证。',{exact:true}).waitFor();
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('label')).find(e=>e.textContent.includes('启用设备开机自启')).querySelector('input').checked);
   await bootToggle.click();
   await page.getByRole('dialog',{name:'关闭设备开机自启'}).getByRole('button',{name:'确认设置'}).click();
   await page.waitForFunction(()=>window.__calls.some(c=>c.name==='configure_boot'&&c.args[1]===false));
   await page.waitForFunction(()=>!Array.from(document.querySelectorAll('label')).find(e=>e.textContent.includes('启用设备开机自启')).querySelector('input').checked);
   console.log('PASS desktop boot setup gate and selected-device toggle');
+  await page.getByRole('button',{name:'网络隐私',exact:true}).click();
+  await page.getByRole('button',{name:'检测防火墙及客户端'}).click();
+  await page.getByText('Permission denied',{exact:true}).waitFor();
+  assert.equal(await page.locator('#udpMAC').count(),0);
+  await page.getByRole('button',{name:'授权已有 Root'}).click();
+  await page.getByRole('dialog',{name:'授权已有 Root 管理防火墙'}).getByRole('button',{name:'确认设置'}).click();
+  await page.locator('#udpMAC').waitFor();
+  await page.locator('#udpPeers').getByRole('button',{name:'192.168.0.2 · 02:11:22:33:44:55'}).click();
+  await page.locator('#udpNote').fill('iPhone');
+  await page.getByRole('button',{name:'添加 UDP 限制'}).click();
+  await page.getByRole('dialog',{name:'限制指定客户端 UDP'}).getByRole('button',{name:'确认设置'}).click();
+  await page.getByText('内核规则一致（待实际流量验证）').waitFor();
+  assert(await page.evaluate(()=>window.__calls.some(c=>c.name==='configure_udp'&&c.args[0]==='U30-AIR-TEST'&&c.args[1]==='add'&&c.args[2]==='02:11:22:33:44:55')));
+  await page.getByRole('button',{name:'解除限制'}).click();
+  await page.getByRole('dialog',{name:'恢复指定客户端 UDP'}).getByRole('button',{name:'确认设置'}).click();
+  await page.getByText('未配置限制',{exact:true}).waitFor();
+  console.log('PASS desktop UDP permission gate, root opt-in, selected MAC and clear');
 
+
+  await page.getByRole('button',{name:'安装与更新',exact:true}).click();
   assert(await page.getByText('升级时保留原来的网页登录设置').count()>0);
   await page.getByText('升级时保留原来的网页登录设置').click();
   await page.locator('#installPassword').waitFor({state:'hidden'});
   await page.getByText('启用网页访问密码').click();
   await page.locator('#installPassword').fill('1');
+  await page.getByRole('button',{name:'服务设置',exact:true}).click();
   await page.locator('#authEditPassword').fill('a');
   await page.locator('.auth-save').click();
   await page.getByRole('dialog',{name:'保存网页访问密码设置'}).waitFor();
@@ -159,6 +186,9 @@ try {
   await page.getByRole('dialog',{name:'确认安装 APK'}).getByRole('button',{name:'安装应用'}).click();
   await page.waitForFunction(()=>window.__calls.some(c=>c.name==='install_application'&&c.args[2]===false));
   await page.getByText('安装成功',{exact:true}).waitFor();
+  await page.locator('.app-symbol img').waitFor();
+  await page.getByText('v2rayNG',{exact:true}).waitFor();
+  console.log('PASS Windows application metadata and icon rendering');
   console.log('PASS Windows APK link and local-file workflows');
 
   await page.locator('button.nav-item[title="设置"]').click();
@@ -201,6 +231,16 @@ try {
   assert(await page.getByRole('button',{name:'安装本地 ZIP'}).isDisabled());
   assert.equal(await page.locator('#installPassword').count(),0);
   console.log('PASS unknown installation state blocks deployment and clears password drafts');
+  await page.evaluate(()=>{window.__devices=[{serial:'NEW-DEVICE',state:'device'}];window.__bootState={enabled:false,prepared:false,pending:false}});
+  const firstBoot=page.getByRole('checkbox',{name:'安装后开启设备开机自启'});
+  await firstBoot.waitFor({timeout:25000});
+  await firstBoot.check();
+  await page.getByRole('button',{name:'从 GitHub 安装最新版'}).click();
+  await page.getByRole('dialog',{name:'部署网页桌面'}).getByRole('button',{name:'确认部署'}).click();
+  await page.getByRole('dialog',{name:'安装完成'}).getByText('请打开网页桌面，在辅助组件中完成一次本机连接检测。检测成功后自动开启自启。',{exact:true}).waitFor();
+  assert(await page.evaluate(()=>window.__calls.some(c=>c.name==='configure_boot'&&c.args[0]==='NEW-DEVICE'&&c.args[1]===true)));
+  console.log('PASS first deployment requests autostart for the original device');
+
   assert.deepEqual(errors,[],'No uncaught JS errors in restored Vue3 UI');
   console.log('RESTORED_VUE3_SHADCN_E2E_OK');
 } finally {

@@ -301,6 +301,60 @@ func (a *app) handler() http.Handler {
 			fail(w, 405, "method not allowed")
 		}
 	})
+	mux.HandleFunc("/api/udp/config", func(w http.ResponseWriter, r *http.Request) {
+		if !a.authed(r) {
+			fail(w, 401, "login required")
+			return
+		}
+		if !a.authEnabled() {
+			fail(w, 403, "请先开启网页密码验证，再管理防火墙")
+			return
+		}
+		if r.Method != "GET" && r.Method != "POST" {
+			fail(w, 405, "method not allowed")
+			return
+		}
+		if r.Method == "POST" && !a.validMutation(r) {
+			fail(w, 403, "forbidden")
+			return
+		}
+		lock, e := acquireWriteMaintenance(a.state)
+		if e != nil {
+			fail(w, 409, "设备正在维护")
+			return
+		}
+		defer lock.Close()
+		if !a.authed(r) || !a.authEnabled() {
+			fail(w, 403, "forbidden")
+			return
+		}
+		var status udpStatus
+		if r.Method == "GET" {
+			status, e = getUDPStatus(a.state, a.addr, udpRunnerFor(a.state))
+		} else {
+			r.Body = http.MaxBytesReader(w, r.Body, 2048)
+			var req udpRequest
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			if dec.Decode(&req) != nil {
+				fail(w, 400, "无效 UDP 设置")
+				return
+			}
+			// The web API cannot opt into or revoke Root authorization.
+			switch req.Action {
+			case "add", "remove", "clear", "apply":
+			default:
+				fail(w, 400, "未知 UDP 操作")
+				return
+			}
+			status, e = changeUDP(a.state, a.addr, req, udpRunnerFor(a.state))
+		}
+		if e != nil {
+			fail(w, 400, e.Error())
+			return
+		}
+		respond(w, 200, status)
+	})
 	mux.HandleFunc("/api/boot/config", func(w http.ResponseWriter, r *http.Request) {
 		if !a.authed(r) {
 			fail(w, 401, "login required")
@@ -339,7 +393,12 @@ func (a *app) handler() http.Handler {
 			fail(w, 403, "forbidden")
 			return
 		}
-		status, err := setBootConfig(a.state, *data.Enabled)
+		var status bootStatus
+		if *data.Enabled {
+			status, err = requestBootEnable(a.state)
+		} else {
+			status, err = setBootConfig(a.state, false)
+		}
 		if err != nil {
 			fail(w, 400, err.Error())
 			return
@@ -535,6 +594,25 @@ func (a *app) handler() http.Handler {
 			}
 			respond(w, 200, map[string]string{"status": "sent"})
 			return
+		case "uninstall":
+			if in.Confirm != in.Package || !packageRe.MatchString(in.Package) {
+				fail(w, 400, "请确认完整应用包名")
+				return
+			}
+			if in.Package == bootPackage {
+				cfg, e := readBootConfig(a.state)
+				if e != nil || cfg.Enabled || cfg.Pending {
+					fail(w, 409, "请先关闭设备开机自启")
+					return
+				}
+			}
+			if err := uninstallUserApp(r.Context(), in.Package, runWith); err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+			a.metadata.invalidate()
+			respond(w, 200, map[string]string{"status": "uninstalled"})
+			return
 		case "launch":
 			if !packageRe.MatchString(in.Package) {
 				fail(w, 400, "invalid package name")
@@ -661,9 +739,36 @@ func main() {
 	waitJob := flag.String("wait-job", "", "等待设备端维护事务")
 	previous := flag.String("previous", "", "上一版本相对路径")
 	expected := flag.String("expected", "", "目标版本")
+	udpAction := flag.String("udp-action", "", "设备 UDP 管理")
+	udpMAC := flag.String("udp-mac", "", "客户端 MAC")
+	udpNote := flag.String("udp-note", "", "客户端备注")
+	appMetadataPackage := flag.String("app-metadata", "", "读取已安装应用的图标及名称")
 	bootAction := flag.String("boot-action", "", "设备开机启动控制")
 	showVersion := flag.Bool("version", false, "显示版本")
 	flag.Parse()
+	if *appMetadataPackage != "" {
+		if !packageRe.MatchString(*appMetadataPackage) {
+			log.Fatal("invalid package")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var store metadataStore
+		m := store.get(ctx, *state, *appMetadataPackage)
+		if e := json.NewEncoder(os.Stdout).Encode(map[string]any{"package": m.Package, "label": m.Label, "icon": m.Icon}); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
+	if *udpAction != "" {
+		result, e := runUDPAction(*state, *udpAction, *udpMAC, *udpNote)
+		if e != nil {
+			log.Fatal(e)
+		}
+		if e = json.NewEncoder(os.Stdout).Encode(result); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
 	if *bootAction != "" {
 		result, err := runBootAction(*state, *bootAction)
 		if err != nil {
@@ -769,6 +874,11 @@ func main() {
 			continue
 		}
 		serverReady.Store(true)
+		go func() {
+			if err := restoreUDPAfterReady(*state, *addr); err != nil {
+				log.Printf("UDP 规则恢复未完成：%v", err)
+			}
+		}()
 		log.Printf("Android Web Desktop %s listening %s", version, *addr)
 		log.Fatal(server.Serve(listener))
 	}
