@@ -51,6 +51,8 @@ func syncServiceScripts(state string) error {
 	return nil
 }
 
+var releaseTagRe = regexp.MustCompile("^v([0-9]+)[.]([0-9]+)[.]([0-9]+)$")
+
 var releasePathRE = regexp.MustCompile("^releases/[0-9]+[.][0-9]+[.][0-9]+/desktopd$")
 
 func processIdentity(pid int) (serviceIdentity, error) {
@@ -198,6 +200,18 @@ func stopIdentity(id serviceIdentity) error {
 }
 
 func serviceControl(state, action string) error {
+	if action == "ready" {
+		previous, id, addr, err := currentInstallation(state)
+		if err != nil {
+			return err
+		}
+		if id.PID == 0 || previous == "" || !waitManagedHealth(state, addr, releaseVersion(previous), id.PID, 1) {
+			return errors.New("service not ready")
+		}
+		fmt.Println(addr)
+		return nil
+	}
+
 	if action != "stop" && action != "status" {
 		return errors.New("unknown service action")
 	}
@@ -279,4 +293,93 @@ func waitHealth(addr, want string, attempts int) bool {
 		}
 	}
 	return false
+}
+
+func waitManagedHealth(state, addr, want string, pid, attempts int) bool {
+	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	defer client.CloseIdleConnections()
+	for i := 0; i < attempts; i++ {
+		if pid != 0 {
+			if _, err := processIdentity(pid); os.IsNotExist(err) {
+				return false
+			}
+		}
+		if managedHealthOnce(client, state, addr, want, pid) {
+			return true
+		}
+		if i+1 < attempts {
+			time.Sleep(time.Second)
+		}
+	}
+	return false
+}
+
+func managedHealthOnce(client *http.Client, state, addr, want string, pid int) bool {
+	id, err := readServiceIdentity(state)
+	if err != nil || (pid != 0 && id.PID != pid) ||
+		id.Exe != filepath.Join(state, "releases", want, "desktopd") {
+		return false
+	}
+	endpoint, err := runningEndpoint(id)
+	if err != nil || endpoint != addr {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(state, "health.port"))
+	if err != nil {
+		return false
+	}
+	port := strings.TrimSpace(string(b))
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return false
+	}
+	resp, err := client.Get("http://127.0.0.1:" + port + "/healthz")
+	if err != nil {
+		return false
+	}
+	var data struct {
+		Status, Version string
+		Ready           bool
+		PID             int
+		Start           string
+	}
+	err = json.NewDecoder(io.LimitReader(resp.Body, 2048)).Decode(&data)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != 200 || data.Status != "ok" ||
+		data.Version != want || !data.Ready || (data.PID != 0 && data.PID != id.PID) ||
+		(modernService(want) && (data.PID != id.PID || data.Start != id.Start)) {
+		return false
+	}
+	// Re-check both identity and recorded loopback port after the response.
+	again, err := readServiceIdentity(state)
+	portAgain, e := os.ReadFile(filepath.Join(state, "health.port"))
+	return err == nil && id == again && e == nil && bytes.Equal(b, portAgain)
+}
+
+// 3.0.1 introduces the inherited startup gate and instance-bound readiness.
+func modernService(v string) bool {
+	p := strings.Split(v, ".")
+	if len(p) != 3 {
+		return false
+	}
+	major, e1 := strconv.Atoi(p[0])
+	minor, e2 := strconv.Atoi(p[1])
+	patch, e3 := strconv.Atoi(p[2])
+	return e1 == nil && e2 == nil && e3 == nil && (major > 3 || major == 3 && (minor > 0 || minor == 0 && patch >= 1))
+}
+
+func inheritedMaintenance(state string, fd uintptr) (*os.File, error) {
+	lock := os.NewFile(fd, "update.lock")
+	if lock == nil {
+		return nil, errors.New("missing maintenance descriptor")
+	}
+	held, err := lock.Stat()
+	actual, e := os.Stat(filepath.Join(state, "update.lock"))
+	if err != nil || e != nil || !os.SameFile(held, actual) || unix.Flock(int(fd), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		lock.Close()
+		return nil, errors.New("invalid maintenance descriptor")
+	}
+	unix.CloseOnExec(int(fd))
+	return lock, nil
 }

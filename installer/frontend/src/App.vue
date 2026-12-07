@@ -17,6 +17,7 @@ type InfoData = {
   adb_serial?: string; manufacturer?: string; brand?: string; model?: string
   android?: string; sdk?: string; abi?: string; build?: string
   installed_version?: string | null; ips?: string[]
+  install_state?: 'installed' | 'absent' | 'unknown'
   preferred_ip?: string; suggested_ip?: string; has_saved_ip?: boolean
   listening_address?: string
   network_addresses?: { ip: string; interface: string; role: string }[]
@@ -28,7 +29,7 @@ type DialogData = {
   destructive?: boolean; expected?: string; inputLabel?: string
   inputPlaceholder?: string; initial?: string; onConfirm: (input: string) => Promise<void> | void
 }
-type ResultInstall = { version: string; password: string; url: string; auth_kept?: boolean }
+type ResultInstall = { version: string; password: string; url: string; auth_kept?: boolean; serial?: string }
 
 const views: { id: View; label: string; icon: any; hint?: string }[] = [
   { id: 'overview', label: '工作台', icon: LayoutDashboard },
@@ -50,6 +51,7 @@ let logPollBusy = false
 let quietScanBusy = false
 let deviceEpoch = 0
 let infoGeneration = 0
+let appsGeneration = 0
 let initFailureCount = 0
 const info = ref<InfoData>({})
 const applications = ref<AndroidApp[]>([])
@@ -101,7 +103,8 @@ const availableDevices = computed(() => devices.value.filter(d =>
 ))
 const modelName = computed(() => [info.value.brand, info.value.model].filter(Boolean).join(' ') || '未知设备')
 const installed = computed(() => Boolean(info.value.installed_version))
-const installedLabel = computed(() => installed.value ? 'v' + info.value.installed_version : '未部署')
+const installState = computed(() => info.value.install_state || (installed.value ? 'installed' : 'unknown'))
+const installedLabel = computed(() => installed.value ? 'v' + info.value.installed_version : installState.value === 'absent' ? '未部署' : '状态未知')
 const filteredApps = computed(() => {
   const search = appSearch.value.trim().toLowerCase()
   return applications.value.filter(a =>
@@ -264,7 +267,7 @@ async function loadDevice(serial: string) {
     if (selected.value !== serial || request !== infoGeneration) return
     info.value = data
     targetIp.value = data.preferred_ip || data.ips?.[0] || ''
-    keepExistingAuth.value = Boolean(data.installed_version)
+    keepExistingAuth.value = true
     if (data.installed_version) void loadAuth()
     else currentAuthKnown.value = false
     if (current.value === 'applications') void loadApps()
@@ -283,9 +286,10 @@ async function loadApps(force = false) {
   const system = showSystem.value
   const key = serial + ':' + String(system)
   if (!force && appsLoadedFor.value === key) return
+  const request = ++appsGeneration, epoch = deviceEpoch
   try {
     const result = await invoke<AndroidApp[]>('list_apps', serial, system)
-    if (selected.value === serial && showSystem.value === system) {
+    if (selected.value === serial && showSystem.value === system && request === appsGeneration && epoch === deviceEpoch) {
       applications.value = result
       appsLoadedFor.value = key
     }
@@ -310,7 +314,8 @@ function closeDeviceMenu(event: PointerEvent) {
 }
 function deviceMenuKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { deviceMenuOpen.value = false; return }
-  if (event.key === 'Enter' && deviceMenuOpen.value && availableDevices.value.length) {
+  if (event.key === 'Enter' && event.target instanceof HTMLInputElement && deviceMenuOpen.value && availableDevices.value.length) {
+    event.preventDefault()
     const first = availableDevices.value.find(d => d.state === 'device')
     if (first) void chooseDevice(first.serial)
   }
@@ -330,6 +335,14 @@ function openDialog(data: DialogData) {
   modal.value = data
 }
 function closeDialog() { modal.value = null; modalInput.value = '' }
+watch(selected, () => {
+  installPassword.value = ''
+  installAuthEnabled.value = false
+  keepExistingAuth.value = true
+  editAuthPassword.value = ''
+  currentAuthKnown.value = false
+  pendingInstall.value = null
+}, { flush: 'sync' })
 watch([selected, selectedReady], () => {
   ++deviceEpoch
   if (modal.value?.serial && !targetValid(modal.value.serial)) {
@@ -376,9 +389,15 @@ function chooseNetwork() {
 }
 async function reloadInfo() {
   if (!requireDevice()) return
-  await work('同步设备状态…', async () => await invoke<InfoData>('device_info', selected.value), result => {
+  const serial = selected.value, epoch = deviceEpoch
+  await work('同步设备状态…', () => invoke<InfoData>('device_info', serial), async result => {
+    if (selected.value !== serial || epoch !== deviceEpoch) return
     info.value = result
     targetIp.value = result.preferred_ip || result.ips?.[0] || ''
+    keepExistingAuth.value = true
+    installPassword.value = ''
+    currentAuthKnown.value = false
+    if (installed.value) await loadAuth()
     showToast('设备信息已更新')
   })
 }
@@ -390,25 +409,29 @@ async function checkRelease() {
 }
 async function loadAuth() {
   if (!selected.value || preview || !installed.value) return
-  const serial = selected.value
+  const serial = selected.value, epoch = deviceEpoch
   try {
     const state = await invoke<{ enabled:boolean; configured:boolean }>('read_auth', serial)
-    if (selected.value !== serial) return
+    if (selected.value !== serial || epoch !== deviceEpoch) return
     currentAuthEnabled.value = Boolean(state.enabled)
     editAuthEnabled.value = Boolean(state.enabled)
     currentAuthKnown.value = true
-  } catch { if (selected.value === serial) currentAuthKnown.value = false }
+  } catch { if (selected.value === serial && epoch === deviceEpoch) currentAuthKnown.value = false }
 }
 function authOption() {
-  if (installed.value && keepExistingAuth.value) return { enabled:null as boolean|null, password:'' }
+  if (installState.value === 'unknown') {
+    showToast('无法确认安装状态，请刷新设备信息后再部署', 'error')
+    return null
+  }
+  if (installed.value && keepExistingAuth.value) return { enabled:null as boolean|null, password:'', confirmed:false }
   if (installAuthEnabled.value && !installPassword.value) {
     showToast('开启网页密码时需填写一个密码，可只设一个字符', 'error')
     return null
   }
-  return { enabled:installAuthEnabled.value as boolean|null, password:installPassword.value }
+  return { enabled:installAuthEnabled.value as boolean|null, password:installPassword.value, confirmed:installed.value && !keepExistingAuth.value }
 }
 async function saveAuth() {
-  if (!requireDevice() || !installed.value) return
+  if (!requireDevice() || !installed.value || !currentAuthKnown.value) return
   const serial = selected.value
   const enabled = editAuthEnabled.value, password = editAuthPassword.value
   if (editAuthEnabled.value && !editAuthPassword.value && !currentAuthEnabled.value) {
@@ -418,7 +441,7 @@ async function saveAuth() {
   openDialog({
     serial, title: '保存网页访问密码设置',
     description: editAuthEnabled.value
-      ? '将更新设备的网页登录方式并短暂重启 8765 服务。可使用任何非空密码，不要求长度和特殊字符。'
+      ? '将更新设备的网页登录方式并短暂重启网页服务。可使用任何非空密码，不要求长度和特殊字符。'
       : '关闭密码后，同一 Wi-Fi 局域网中可访问该地址的设备均可控制 Android。',
     confirmText:'保存设置', destructive:!editAuthEnabled.value,
     onConfirm:async()=>{
@@ -435,27 +458,36 @@ async function deploy(mode: 'online' | 'offline') {
   if (!ip) { showToast('请填写设备实际局域网 IPv4', 'error'); return }
   const options = authOption()
   if (!options) return
+  const authNotice = options.confirmed ? (options.enabled ? ' 本次将明确替换该设备现有网页登录密码。' : ' 本次将关闭该设备已有密码保护，局域网访客可操作设备。') : ''
   if (mode === 'online') {
     openDialog({ serial, title: installed.value ? '升级网页桌面' : '部署网页桌面',
-      description: '将从项目 GitHub Release 下载 ARM64 安装包并验证 SHA256。部署时可能短暂中断现有服务。',
+      description: '将从项目 GitHub Release 下载 ARM64 安装包并验证 SHA256。部署时可能短暂中断现有服务。' + authNotice,
+      destructive: options.confirmed && !options.enabled,
       confirmText: '确认部署', onConfirm: async () => {
-        await work('正在下载安装包并部署…', () => invoke<ResultInstall>('install_latest', serial, ip, options.enabled, options.password), onInstalled)
+        await work('正在下载安装包并部署…', () => invoke<ResultInstall>('install_latest', serial, ip, options.enabled, options.password, options.confirmed), result => onInstalled(result, serial, epoch))
       },
     })
   } else {
     let file = ''
     try { file = await invoke<string>('choose_local_zip') } catch (cause: any) { showToast(String(cause), 'error'); return }
     if (!file || epoch !== deviceEpoch || !targetValid(serial)) return
-    openDialog({ serial, title: '安装本地 ZIP', description: '本地安装包不会进行 GitHub 发布摘要校验，请确认文件来源可信。\n' + file,
+    openDialog({ serial, title: '安装本地 ZIP', description: '本地安装包不会进行 GitHub 发布摘要校验，请确认文件来源可信。' + authNotice + '\n' + file,
+      destructive: options.confirmed && !options.enabled,
       confirmText: '继续安装', onConfirm: async () => {
-        await work('正在部署本地安装包…', () => invoke<ResultInstall>('install_local', serial, ip, file, options.enabled, options.password), onInstalled)
+        await work('正在部署本地安装包…', () => invoke<ResultInstall>('install_local', serial, ip, file, options.enabled, options.password, options.confirmed), result => onInstalled(result, serial, epoch))
       },
     })
   }
 }
-async function onInstalled(result: ResultInstall) {
-  pendingInstall.value = result
+async function onInstalled(result: ResultInstall, serial: string, epoch: number) {
+  if (selected.value !== serial || deviceEpoch !== epoch) {
+    logLocal('设备 ' + serial + ' 已完成部署 v' + result.version, 'success')
+    showToast('设备 ' + serial + ' 已完成部署')
+    return
+  }
+  pendingInstall.value = { ...result, serial }
   info.value.installed_version = result.version
+  info.value.install_state = 'installed'
   info.value.listening_address = new URL(result.url).host
   installPassword.value = ''
   keepExistingAuth.value = true
@@ -470,7 +502,13 @@ function uninstall() {
     confirmText: '确认卸载', destructive: true, expected: '卸载', inputLabel: '请输入「卸载」确认操作',
     onConfirm: async () => {
       await work('正在卸载项目…', () => invoke<string>('uninstall', serial), async result => {
-        info.value.installed_version = null
+        if (selected.value === serial) {
+          info.value.installed_version = null
+          info.value.install_state = 'absent'
+          info.value.listening_address = ''
+          currentAuthKnown.value = false
+          keepExistingAuth.value = true
+        }
         showToast(result)
       })
     },
@@ -513,7 +551,8 @@ function removeApplication(pkg: AndroidApp) {
       destructive: !pkg.disabled, expected: pkg.name, inputLabel: '输入完整包名确认',
       onConfirm: async () => {
         await work('正在调整系统组件…', () => invoke<string>('set_system_app', serial, pkg.name, pkg.disabled), async result => {
-          showToast(result || '操作已执行'); await loadApps()
+          showToast(serial + '：' + (result || '操作已执行'))
+          if (selected.value === serial) { appsLoadedFor.value = ''; await loadApps(true) }
         })
       },
     })
@@ -523,7 +562,8 @@ function removeApplication(pkg: AndroidApp) {
       expected: pkg.name, inputLabel: '输入完整包名确认',
       onConfirm: async () => {
         await work('正在卸载应用…', () => invoke<string>('uninstall_app', serial, pkg.name), async result => {
-          showToast(result || '已卸载'); await loadApps()
+          showToast(serial + '：' + (result || '已卸载'))
+          if (selected.value === serial) { appsLoadedFor.value = ''; await loadApps(true) }
         })
       },
     })
@@ -877,7 +917,7 @@ watch(showSystem, () => {
             <article class="panel">
               <div class="panel-head"><div><h2>快捷操作</h2><p>管理选中的 Android 设备</p></div></div>
               <div class="quick-list">
-                <button class="quick-action" :disabled="!selectedReady || !!loading" @click="deploy('online')">
+                <button class="quick-action" :disabled="!selectedReady || !!loading || installState === 'unknown'" @click="deploy('online')">
                   <span class="quick-icon" style="background:#eef2ff;color:#4f46e5"><CloudDownload :size="18" /></span>
                   <span><strong>{{ installed ? '升级网页桌面' : '一键部署网页桌面' }}</strong><small>从 GitHub 下载并校验最新版本</small></span>
                   <ArrowRight :size="17" />
@@ -994,7 +1034,7 @@ watch(showSystem, () => {
               <div class="deploy-banner"><div class="deploy-banner-icon"><Monitor :size="30" /></div><div><strong>Android Web Desktop</strong><p>通过设备局域网浏览器查看和操作 Android 桌面。</p></div></div>
               <label class="field-label" for="ipField">设备监听地址</label>
               <div class="input-with-icon"><Wifi :size="17" /><input id="ipField" v-model="targetIp" placeholder="例如 192.168.1.28" /></div>
-              <p class="field-help">优先使用设备自身的热点管理网关（如中兴 U30 Air 的 192.168.0.1），端口固定为 8765。不要使用蜂窝数据的动态 10.x 地址。</p>
+              <p class="field-help">优先使用设备自身的热点管理网关（如中兴 U30 Air 的 192.168.0.1），首次部署默认端口为 8765，已有服务保留实际端口。不要使用蜂窝数据的动态 10.x 地址。</p>
               <div v-if="safeNetworkAddresses.length" class="network-options">
                 <span>设备已分配的局域网地址</span>
                 <button v-for="entry in safeNetworkAddresses" :key="entry.interface + entry.ip" type="button"
@@ -1008,7 +1048,7 @@ watch(showSystem, () => {
               </p>
               <p v-if="info.listening_address" class="field-help">
                 当前运行服务监听：<strong>{{ info.listening_address }}</strong>
-                <span v-if="needsRebind" class="network-warn"> · 与推荐地址不同，需重新部署才能迁移到 {{ preferredIp }}:8765。</span>
+                <span v-if="needsRebind" class="network-warn"> · 与推荐地址不同，需重新部署才能迁移到 {{ preferredIp }}。</span>
               </p>
               <p v-if="!safeNetworkAddresses.length && selectedReady" class="field-help network-warn">
                 未检测到设备的热点接口，请确认官方管理网关实际属于本设备，必要时手动填写。
@@ -1016,8 +1056,9 @@ watch(showSystem, () => {
               <div class="auth-setup">
                 <div class="auth-setup-head"><ShieldAlert :size="17" /><strong>网页登录设置</strong></div>
                 <label v-if="installed" class="auth-check"><input v-model="keepExistingAuth" type="checkbox" />升级时保留原来的网页登录设置</label>
-                <div v-if="!installed || !keepExistingAuth">
-                  <label class="auth-check"><input v-model="installAuthEnabled" type="checkbox" />启用 8765 网页访问密码</label>
+                <p v-if="installState === 'unknown'" class="field-help network-warn">无法确认安装状态，请刷新设备信息。不会修改现有认证。</p>
+                <div v-if="installState === 'absent' || (installed && !keepExistingAuth)">
+                  <label class="auth-check"><input v-model="installAuthEnabled" type="checkbox" />启用网页访问密码</label>
                   <template v-if="installAuthEnabled">
                     <label class="field-label" for="installPassword">自定义登录密码</label>
                     <input id="installPassword" v-model="installPassword" type="password" class="auth-field"
@@ -1027,8 +1068,8 @@ watch(showSystem, () => {
                 </div>
               </div>
               <div class="deploy-buttons">
-                <button class="btn btn-primary" :disabled="!selectedReady || !!loading" @click="deploy('online')"><CloudDownload :size="17" />从 GitHub 安装最新版</button>
-                <button class="btn btn-outline" :disabled="!selectedReady || !!loading" @click="deploy('offline')"><FileArchive :size="17" />安装本地 ZIP</button>
+                <button class="btn btn-primary" :disabled="!selectedReady || !!loading || installState === 'unknown'" @click="deploy('online')"><CloudDownload :size="17" />从 GitHub 安装最新版</button>
+                <button class="btn btn-outline" :disabled="!selectedReady || !!loading || installState === 'unknown'" @click="deploy('offline')"><FileArchive :size="17" />安装本地 ZIP</button>
               </div>
               <div class="separator"></div>
               <div class="danger-row"><div><strong>卸载设备端服务</strong><p>删除项目程序、历史版本、口令与运行日志。</p></div>
@@ -1060,7 +1101,7 @@ watch(showSystem, () => {
                   <input id="authEditPassword" v-model="editAuthPassword" type="password" class="auth-field"
                     autocomplete="new-password" placeholder="留空保持旧密码；无复杂度要求" />
                 </template>
-                <button class="btn btn-outline full-button auth-save" :disabled="!selectedReady || !!loading" @click="saveAuth">
+                <button class="btn btn-outline full-button auth-save" :disabled="!selectedReady || !!loading || !currentAuthKnown" @click="saveAuth">
                   <ShieldAlert :size="16" />保存网页登录设置
                 </button>
               </div>
@@ -1152,7 +1193,7 @@ watch(showSystem, () => {
     <div v-if="pendingInstall" class="dialog-backdrop" role="presentation">
       <div class="dialog-panel" role="dialog" aria-modal="true" aria-label="安装完成">
         <div class="dialog-icon success"><Check :size="23" /></div>
-        <h2>安装已完成</h2><p class="dialog-description">设备端网页桌面 v{{ pendingInstall.version }} 已部署，{{ pendingInstall.auth_kept ? '已保留原网页登录设置。' : pendingInstall.password ? '请妥善保存自定义的登录密码。' : '已设置为免密码访问。' }}</p>
+        <h2>安装已完成</h2><p class="dialog-description">设备 {{ pendingInstall.serial }} 的网页桌面 v{{ pendingInstall.version }} 已部署，{{ pendingInstall.auth_kept ? '已保留原网页登录设置。' : pendingInstall.password ? '请妥善保存自定义的登录密码。' : '已设置为免密码访问。' }}</p>
         <div class="result-field"><small>访问地址</small><div><b>{{ pendingInstall.url }}</b><button @click="copyText(pendingInstall.url)"><Copy :size="15" /></button></div></div>
         <div v-if="pendingInstall.password" class="result-field"><small>网页登录密码</small><div><b>{{ pendingInstall.password }}</b><button @click="copyText(pendingInstall.password)"><Copy :size="15" /></button></div></div>
         <div v-else class="result-field"><small>网页登录</small><div><b>{{ pendingInstall.auth_kept ? '保留现有设置' : '无需密码' }}</b></div></div>

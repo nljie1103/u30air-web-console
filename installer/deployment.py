@@ -14,9 +14,11 @@ from urllib.request import build_opener, ProxyHandler
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 import io
+import os
 import uuid
 
-from adb_client import ADB, ADBError, DATA_DIR, VERSION_RE, is_rfc1918, read_running_listener
+from adb_client import ADB, ADBError, DATA_DIR, is_rfc1918, managed_adb_candidates, ADB_DISTRIBUTION
+from device_job import run_device_job
 
 
 REPOSITORY = "nljie1103/u30air-web-console"
@@ -169,31 +171,15 @@ def remote_entries(adb: ADB, serial: str) -> set[str]:
     return set(adb.shell(serial, "ls", "-a", DATA_DIR, timeout=8).splitlines())
 
 
-def require_no_recovery(entries: set[str]) -> None:
-    if any(name.endswith((".rollback", ".before-edit")) for name in entries) or "deployment-recovery" in entries:
-        raise ADBError("检测到尚未验收的恢复备份，请先检查设备端备份与日志，不会覆盖原件")
-
-
-def write_recovery_marker(adb, serial, old_link, old_listen, had_auth):
-    # No plaintext password in recovery metadata.
-    with tempfile.TemporaryDirectory(prefix="awd-recovery-") as temp:
-        marker = Path(temp) / "deployment-recovery"
-        marker.write_text(json.dumps({"previous": old_link, "listen": old_listen,
-                                      "auth_existed": had_auth}), encoding="utf-8")
-        adb.selected(serial, "push", str(marker), DATA_DIR + "/deployment-recovery", timeout=15)
-        adb.shell(serial, "chmod", "600", DATA_DIR + "/deployment-recovery")
-
-
-def preserve_copy(adb, serial, backup, live, timeout=12):
-    adb.shell(serial, "cp", backup, live + ".restore", timeout=timeout)
-    adb.shell(serial, "mv", "-f", live + ".restore", live, timeout=timeout)
-
-
 def install_on_device(
     adb: ADB, serial: str, package: Package, ip: str, port: int = 8765,
     progress=lambda _: None,
     auth_enabled: bool | None = None, auth_password: str = "",
+    auth_change_confirmed: bool = False,
+    preserve_port: bool = False,
 ) -> tuple[str, str]:
+    if not isinstance(auth_change_confirmed, bool):
+        raise ValueError("认证变更确认格式错误")
     if auth_enabled is not None:
         if not isinstance(auth_enabled, bool):
             raise ValueError("登录开关必须为布尔值")
@@ -204,7 +190,7 @@ def install_on_device(
     parsed = ipaddress.ip_address(ip)
     if (parsed.version != 4 or not is_rfc1918(str(parsed))):
         raise ValueError("访问 IP 必须是设备的私有局域网地址")
-    if not 1024 <= port <= 65535:
+    if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("不支持该网页端口")
     if adb.getprop(serial, "ro.product.cpu.abi") != "arm64-v8a":
         raise ADBError("设备不是 arm64-v8a，无法安装此程序")
@@ -215,9 +201,11 @@ def install_on_device(
         interfaces = parse_network_addresses(
             adb.shell(serial, "ip", "-o", "-4", "addr", "show", timeout=9)
         )
-    except ADBError:
-        interfaces = []
-    if interfaces and ip not in {entry["ip"] for entry in interfaces}:
+    except (ADBError, OSError, ValueError) as exc:
+        raise ADBError("无法确认设备网络接口，请刷新后重试；未修改设备") from exc
+    if not interfaces:
+        raise ADBError("未能读取有效设备网络接口，已取消部署")
+    if ip not in {entry["ip"] for entry in interfaces}:
         raise ADBError(
             f"设备当前没有配置 {ip}。请确认网关地址属于该设备的网络接口后再部署。"
         )
@@ -227,201 +215,24 @@ def install_on_device(
             "请改用设备的 Wi-Fi 热点网关地址。"
         )
 
-    remote = DATA_DIR
-    target = f"releases/{package.version}/desktopd"
-    base = f"{remote}/releases/{package.version}"
-    adb.shell(serial, "mkdir", "-p", remote, timeout=15)
-    entries = remote_entries(adb, serial)
-    require_no_recovery(entries)
-    old_link = adb.shell(serial, "readlink", remote + "/current").strip() if "current" in entries else ""
-    old_exists = VERSION_RE.fullmatch(old_link) is not None
-    if "current" in entries and not old_exists:
-        raise ADBError("原版本指针无效，已停止部署")
-    replacing_current = old_link == target
-    old_pid = ""
-    old_listen = ""
-    if "server.pid" in entries:
-        if not old_exists:
-            raise ADBError("发现未识别的旧服务进程，已停止部署")
-        old_pid = adb.shell(serial, "cat", remote + "/server.pid", timeout=6).strip()
-        if not old_pid.isascii() or not old_pid.isdecimal() or not 1 < int(old_pid) < 2**31:
-            raise ADBError("原服务 PID 无效")
-        proc_entries = set(adb.shell(serial, "ls", "-a", "/proc", timeout=8).splitlines())
-        if old_pid in proc_entries:
-            old_listen = read_running_listener(adb, serial, old_pid)
-        else:
-            # A confirmed absent process is a stopped service, not an ADB error.
-            old_pid = ""
-    if "auth.json" in entries:
-        read_device_auth(adb, serial, entries)
-
-    # Stage every file before stopping the old service. Never push directly
-    # into an executable that might currently be running.
-    stage_binary = base + "/desktopd.next"
-    stage_start = remote + "/start.sh.next"
-    stage_stop = remote + "/stop.sh.next"
-    stage_auth = remote + "/auth.json.next"
-    live_auth = remote + "/auth.json"
-    backup_auth = remote + "/auth.json.rollback"
-    configured_auth = auth_enabled is not None
-    old_auth_exists = "auth.json" in entries
-    recovery_marker = remote + "/deployment-recovery"
-    old_binary_backup = base + "/desktopd.rollback"
-    script_backups = (remote + "/start.sh.rollback", remote + "/stop.sh.rollback")
-    script_files = (remote + "/start.sh", remote + "/stop.sh")
-    stopped = False
-    stop_confirmed = False
-    switched = False
-    install_healthy = False
-    rollback_healthy = False
-
-    try:
-        progress("准备临时版本目录")
-        adb.shell(serial, "mkdir", "-p", base, timeout=15)
-        with tempfile.TemporaryDirectory(prefix="awd-manager-") as temp:
-            for name, content in package.files.items():
-                local = Path(temp) / name
-                local.write_bytes(content)
-                dest = stage_binary if name == "desktopd" else (
-                    stage_start if name == "start.sh" else stage_stop
-                )
-                progress(f"暂存 {name}")
-                adb.selected(serial, "push", str(local), dest, timeout=75)
-        adb.shell(serial, "chmod", "700", stage_binary, stage_start, stage_stop)
-        if configured_auth:
-            # Only a temporary local file is used, not an ADB shell argument,
-            # so a custom password can contain spaces and symbols.
-            with tempfile.TemporaryDirectory(prefix="awd-auth-") as temp:
-                local = Path(temp) / "auth.json"
-                local.write_text(json.dumps({
-                    "enabled": auth_enabled,
-                    "password": auth_password if auth_enabled else "",
-                }, ensure_ascii=False), encoding="utf-8")
-                adb.selected(serial, "push", str(local), stage_auth, timeout=30)
-            adb.shell(serial, "chmod", "600", stage_auth)
-            if old_auth_exists:
-                adb.shell(serial, "cp", live_auth, backup_auth, timeout=10)
-                adb.shell(serial, "chmod", "600", backup_auth)
-
-        # Save the old startup scripts even if the app version is changing.
-        # Their behavior might change between releases, so rollback needs them.
-        if old_exists:
-            for live, backup in zip(script_files, script_backups):
-                adb.shell(serial, "cp", live, backup, timeout=10)
-                adb.shell(serial, "chmod", "700", backup)
-            if replacing_current:
-                adb.shell(serial, "cp", base + "/desktopd", old_binary_backup, timeout=15)
-                adb.shell(serial, "chmod", "700", old_binary_backup)
-
-        write_recovery_marker(adb, serial, old_link, old_listen, old_auth_exists)
-        progress("停止现有服务")
-        stopped = True
-        if old_exists:
-            adb.shell(serial, "sh", remote + "/stop.sh", timeout=15)
-        stop_confirmed = True
-
-        # Rename files atomically on the device filesystem.
-        adb.shell(serial, "mv", "-f", stage_binary, base + "/desktopd")
-        adb.shell(serial, "mv", "-f", stage_start, script_files[0])
-        adb.shell(serial, "mv", "-f", stage_stop, script_files[1])
-        adb.shell(serial, "rm", "-f", remote + "/current.new")
-        adb.shell(serial, "ln", "-s", target, remote + "/current.new")
-        adb.shell(serial, "mv", "-f", remote + "/current.new", remote + "/current")
-        switched = True
-        if configured_auth:
-            adb.shell(serial, "mv", "-f", stage_auth, live_auth)
-            adb.shell(serial, "chmod", "600", live_auth)
-
-        progress("启动并验收新服务")
-        adb.shell(serial, "sh", remote + "/start.sh", f"{ip}:{port}", timeout=15)
-        verify_remote_service(adb, serial, package.version, progress)
-        if old_pid:
-            new_pid = adb.shell(serial, "cat", remote + "/server.pid", timeout=6).strip()
-            if new_pid == old_pid:
-                raise ADBError("新服务没有重新启动，检测到仍在使用旧进程")
-        if read_running_listener(adb, serial) != f"{ip}:{port}":
-            raise ADBError("新服务未绑定指定的监听地址")
-        if auth_enabled is False:
-            password = ""
-        elif auth_enabled is True:
-            password = auth_password
-        elif old_auth_exists:
-            password = ""
-        else:
-            password = adb.shell(serial, "cat", remote + "/password.txt", timeout=10).strip()
-            if not password:
-                raise ADBError("旧版管理口令读取失败，请检查 server.log")
-        install_healthy = True
-        progress("部署健康检查通过")
-        return f"http://{ip}:{port}", password
-
-    except Exception:
-        if stopped:
-            progress("部署失败，尝试恢复原有服务")
-            try:
-                if not stop_confirmed:
-                    raise ADBError("原服务停止状态未确认")
-                # If the new version was started, stop it before restoring.
-                if switched:
-                    adb.shell(serial, "sh", remote + "/stop.sh", timeout=12)
-                if configured_auth:
-                    if old_auth_exists:
-                        preserve_copy(adb, serial, backup_auth, live_auth)
-                    else:
-                        adb.shell(serial, "rm", "-f", live_auth, timeout=10)
-                if old_exists:
-                    for live, backup in zip(script_files, script_backups):
-                        preserve_copy(adb, serial, backup, live)
-                    if replacing_current:
-                        preserve_copy(adb, serial, old_binary_backup, base + "/desktopd", timeout=15)
-                    adb.shell(serial, "rm", "-f", remote + "/current.new")
-                    adb.shell(serial, "ln", "-s", old_link, remote + "/current.new")
-                    adb.shell(serial, "mv", "-f", remote + "/current.new", remote + "/current")
-                    if old_listen:
-                        adb.shell(serial, "sh", remote + "/start.sh", old_listen, timeout=15)
-                        verify_remote_service(adb, serial, VERSION_RE.fullmatch(old_link).group(1), progress)
-                        if read_running_listener(adb, serial) != old_listen:
-                            raise ADBError("旧监听地址未恢复")
-                    progress("已恢复上一版本及原监听设置")
-                    rollback_healthy = True
-                elif switched:
-                    adb.shell(serial, "rm", "-f", remote + "/current", timeout=10)
-                    progress("首次安装失败，已撤销无效版本指针")
-                    rollback_healthy = True
-                else:
-                    rollback_healthy = True
-            except Exception as recovery_error:
-                progress("恢复过程失败，保留原件与恢复标记：" + str(recovery_error))
-                raise ADBError("部署失败且恢复未通过，已保留备份，请检查设备端日志") from recovery_error
-        raise
-    finally:
-        # Removing stage and optional rollback files never touches a running
-        # executable. Do not let cleanup failures mask the original result.
-        for path in (stage_binary, stage_start, stage_stop, stage_auth, remote + "/current.new"):
-            try:
-                adb.shell(serial, "rm", "-f", path, timeout=6)
-            except ADBError:
-                pass
-        # Keep rollback material when an attempted recovery has failed.
-        if install_healthy or rollback_healthy or not stopped:
-            for path in (old_binary_backup, backup_auth, *script_backups, recovery_marker):
-                try:
-                    adb.shell(serial, "rm", "-f", path, timeout=6)
-                except ADBError:
-                    pass
+    request = {
+        "operation": "deploy", "version": package.version, "address": f"{ip}:{port}",
+        "auth_enabled": auth_enabled, "auth_password": auth_password,
+        "auth_change_confirmed": auth_change_confirmed, "replace": True, "preserve_port": preserve_port,
+    }
+    result = run_device_job(adb, serial, request, package.files, progress)
+    address = result.get("address", "")
+    host, sep, actual_port = address.partition(":")
+    if host != ip or not sep or not actual_port.isascii() or not actual_port.isdecimal() or not 1024 <= int(actual_port) <= 65535:
+        raise ADBError("部署已提交，但设备返回的监听地址无效，请刷新状态")
+    # The device-side job has already verified the exact service instance.
+    # A preserved legacy password need not be returned to the host.
+    password = auth_password if auth_enabled is True else ""
+    return "http://" + address, password
 
 
 def uninstall_from_device(adb: ADB, serial: str) -> str:
-    # Only our fixed private application data directory is ever removed.
-    current = ""
-    try:
-        current = adb.shell(serial, "readlink", DATA_DIR + "/current")
-    except ADBError:
-        pass
-    if not VERSION_RE.fullmatch(current.strip()):
-        raise ValueError("设备没有检测到可卸载的本项目版本")
-    adb.shell(serial, "sh", DATA_DIR + "/stop.sh")
-    adb.shell(serial, "rm", "-rf", DATA_DIR)
+    run_device_job(adb, serial, {"operation": "uninstall"})
     return "本机网页桌面及其配置数据已卸载"
 
 
@@ -453,7 +264,7 @@ def official_adb_download(progress=lambda _: None) -> Path:
         archive = ZipFile(io.BytesIO(b"".join(chunks)))
     except Exception as exc:
         raise ValueError("下载到的 Google ADB ZIP 格式错误") from exc
-    required = ("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")
+    required = ADB_DISTRIBUTION
     with tempfile.TemporaryDirectory(prefix="awd-adb-", dir=target.parent) as temporary:
         stage = Path(temporary)
         for name in required:
@@ -466,10 +277,12 @@ def official_adb_download(progress=lambda _: None) -> Path:
             (stage / name).write_bytes(data)
         # Never replace an individual member of the live three-file set.
         # The previous directory remains usable even when ADB has DLLs open.
+        for executable in managed_adb_candidates(target.parent):
+            folder = executable.parent
+            if all((folder / name).read_bytes() == (stage / name).read_bytes() for name in required):
+                progress("Google 官方 ADB 已是当前下载版本")
+                return executable
         if target.exists():
-            if all((target / name).is_file() and (target / name).read_bytes() == (stage / name).read_bytes()
-                   for name in required):
-                return target / "adb.exe"
             target = target.parent / ("platform-tools-" + uuid.uuid4().hex)
         os.replace(stage, target)
     progress("Google 官方 ADB 已安装，无需配置环境变量")
@@ -496,83 +309,10 @@ def read_device_auth(adb: ADB, serial: str, entries=None) -> dict:
 
 def configure_device_auth(adb: ADB, serial: str, enabled: bool, password: str = "",
                           progress=lambda _: None) -> dict:
-    """Set auth via authorized ADB, restart current service and verify its health.
-
-    Back up the previous configuration and restore on a failed restart.
-    """
-    if not isinstance(enabled, bool):
-        raise ValueError("登录开关不合法")
-    entries = remote_entries(adb, serial)
-    require_no_recovery(entries)
-    current = read_device_auth(adb, serial, entries)
-    if enabled and not password and not current["enabled"]:
-        raise ValueError("重新开启密码验证时，需要填写一个密码")
-    if enabled and not password and not current["configured"]:
-        # Preserve the legacy generated password without asking for new one.
-        password = adb.shell(serial, "cat", DATA_DIR + "/password.txt").strip()
-    elif enabled and not password and current["configured"]:
-        raw = adb.shell(serial, "cat", DATA_DIR + "/auth.json")
-        password = json.loads(raw).get("password", "")
-    if enabled and not password:
-        raise ValueError("开启登录需要输入密码")
-    old_link = adb.shell(serial, "readlink", DATA_DIR + "/current").strip()
-    match = VERSION_RE.fullmatch(old_link)
-    if not match:
-        raise ADBError("网页控制台尚未部署")
-    listen = read_running_listener(adb, serial)
-
-    live = DATA_DIR + "/auth.json"
-    backup = DATA_DIR + "/auth.json.before-edit"
-    stage = DATA_DIR + "/auth.json.edit"
-    marker = DATA_DIR + "/deployment-recovery"
-    had_existing = current["configured"]
-    if had_existing:
-        adb.shell(serial, "cp", live, backup)
-        adb.shell(serial, "chmod", "600", backup)
-    changed = False
-    healthy = False
-    try:
-        with tempfile.TemporaryDirectory(prefix="awd-auth-") as temp:
-            local = Path(temp) / "auth.json"
-            local.write_text(json.dumps({"enabled": enabled,
-                                         "password": password if enabled else ""},
-                                        ensure_ascii=False), encoding="utf-8")
-            adb.selected(serial, "push", str(local), stage)
-        adb.shell(serial, "chmod", "600", stage)
-        write_recovery_marker(adb, serial, old_link, listen, had_existing)
-        changed = True
-        adb.shell(serial, "sh", DATA_DIR + "/stop.sh")
-        adb.shell(serial, "mv", "-f", stage, live)
-        adb.shell(serial, "chmod", "600", live)
-        progress("应用新的网页密码设置并重新启动服务")
-        adb.shell(serial, "sh", DATA_DIR + "/start.sh", listen)
-        verify_remote_service(adb, serial, match.group(1), progress)
-        if read_running_listener(adb, serial) != listen:
-            raise ADBError("认证重启后的监听地址不一致")
-        healthy = True
-    except Exception:
-        if not changed:
-            raise
-        progress("认证配置未通过健康检查，正在恢复旧设置")
-        try:
-            adb.shell(serial, "sh", DATA_DIR + "/stop.sh")
-            if had_existing:
-                preserve_copy(adb, serial, backup, live)
-            else:
-                adb.shell(serial, "rm", "-f", live)
-            adb.shell(serial, "sh", DATA_DIR + "/start.sh", listen)
-            verify_remote_service(adb, serial, match.group(1), progress)
-            if read_running_listener(adb, serial) != listen:
-                raise ADBError("旧监听地址未恢复")
-            healthy = True
-        except Exception as recovery_error:
-            progress("认证恢复未验收，已保留原始备份")
-            raise ADBError("认证恢复失败，已保留备份，请检查设备端日志") from recovery_error
-        raise
-    finally:
-        for item in ((stage, backup, marker) if healthy or not changed else (stage,)):
-            try:
-                adb.shell(serial, "rm", "-f", item)
-            except ADBError:
-                pass
+    if not isinstance(enabled, bool) or not isinstance(password, str):
+        raise ValueError("登录设置格式错误")
+    run_device_job(adb, serial, {
+        "operation": "auth", "auth_enabled": enabled, "auth_password": password,
+        "auth_change_confirmed": True,
+    }, progress=progress)
     return {"enabled": enabled, "message": "网页登录设置已应用"}

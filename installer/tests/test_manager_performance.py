@@ -31,12 +31,13 @@ class SimulatedWirelessADB(ADB):
 """
         if args[0] == "ip":
             return "2: wlan0 inet 192.168.0.1/24"
-        if args[0] == "readlink":
-            return "releases/2.2.2/desktopd"
-        if args[0] == "cat" and args[1].endswith("/server.pid"):
-            return "1234"
-        if args[0] == "cat" and args[1] == "/proc/1234/cmdline":
-            return "/data/local/tmp/android-web-desktop/current\x00-listen\x00192.168.0.1:8765\x00"
+        if args[:2] == ("sh","-c") and "AWD_INSTALL_STATE" in args[2]:
+            return "dir\n.\n..\ncurrent\n--AWD-END--\nexec\nreleases/2.2.2/desktopd"
+        if args[:2] == ("sh", "-c"):
+            base = "/data/local/tmp/android-web-desktop"
+            exe = base + "/releases/2.2.2/desktopd"
+            stat = "1234 (desktopd) S " + " ".join(["0"]*18+["12345"])
+            return "\n".join(["1234",exe,"releases/2.2.2/desktopd",stat,"-",base+"/current\x00-listen\x00192.168.0.1:8765\x00-state-dir\x00"+base+"\x00",stat,exe,"1234"])
         raise AssertionError(args)
 
 
@@ -51,8 +52,8 @@ class TestDeviceInfoPerformance(unittest.TestCase):
         self.assertEqual(result["ips"], ["192.168.0.1"])
         self.assertEqual(result["installed_version"], "2.2.2")
         self.assertEqual(result["listening_address"], "192.168.0.1:8765")
-        self.assertEqual(len(device.commands), 5, "device_info must not spawn per-property adb processes")
-        # Listener detail adds two dependent calls in one parallel task.
+        self.assertEqual(len(device.commands), 4, "device_info must not spawn per-property adb processes")
+        # Listener identity is collected in a single remote snapshot.
         self.assertLess(elapsed, 0.5)
 
     def test_failure_of_one_component_preserves_other_details(self):
@@ -69,6 +70,37 @@ class TestDeviceInfoPerformance(unittest.TestCase):
         self.assertEqual(data["model"], "Pixel Mock")
         self.assertEqual(data["ips"], [])
         self.assertEqual(data["installed_version"], "2.2.2")
+
+    def test_install_state_unknown_is_not_absent(self):
+        device = SimulatedWirelessADB(delay=0)
+        original = device.shell
+        def unreadable(serial,*args,timeout=20):
+            if args[:2] == ("sh","-c") and "AWD_INSTALL_STATE" in args[2]:
+                raise ADBError("transport disconnected")
+            return original(serial,*args,timeout=timeout)
+        device.shell=unreadable
+        self.assertEqual(device.device_info("USB-TEST")["install_state"],"unknown")
+
+    def test_broken_current_and_recovery_marker_do_not_report_installed(self):
+        device=SimulatedWirelessADB(delay=0)
+        original=device.shell
+        for response in ("dir\n.\n..\ncurrent\n--AWD-END--\nbroken\nreleases/2.2.2/desktopd","dir\n.\n..\ncurrent\ndeployment-recovery\n--AWD-END--\nexec\nreleases/2.2.2/desktopd"):
+            def snapshot(serial,*args,timeout=20):
+                if args[:2]==("sh","-c") and "AWD_INSTALL_STATE" in args[2]: return response
+                return original(serial,*args,timeout=timeout)
+            device.shell=snapshot
+            self.assertEqual(device.device_info("USB-TEST")["install_state"],"unknown")
+
+    def test_confirmed_absence_and_recovery_are_distinct(self):
+        device=SimulatedWirelessADB(delay=0)
+        original=device.shell
+        for files,state in [(".\n..\nupdate.lock\nserver.lock","absent"),(".\n..\ndeployment-recovery","unknown"),(".\n..\ncurrent","unknown")]:
+            def response(serial,*args,timeout=20):
+                if args[:2] == ("sh","-c") and "AWD_INSTALL_STATE" in args[2]: return "dir\n"+files+"\n--AWD-END--\nnone"
+                return original(serial,*args,timeout=timeout)
+            device.shell=response
+            with self.subTest(state=state):
+                self.assertEqual(device.device_info("USB-TEST")["install_state"],state)
 
 
 if __name__ == "__main__":

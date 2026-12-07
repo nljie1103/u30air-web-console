@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import ZipFile, BadZipFile
 import time
+from device_job import run_device_job
 
 MAX_APK = 128 * 1024 * 1024
 
@@ -37,6 +38,13 @@ def install_apk(adb, serial, source, remote, progress):
     def install(path):
         validate_apk(path)
         progress("正在通过 ADB 安装 APK")
+        abi = adb.getprop(serial,"ro.product.cpu.abi")
+        if abi == "arm64-v8a":
+            run_device_job(adb,serial,{"operation":"apk"},{"payload.apk":path},progress)
+            return "Success"
+        if abi not in {"armeabi-v7a","armeabi","x86","x86_64","riscv64"}:
+            raise ValueError("无法确认设备 CPU 架构，已取消安装")
+        # No managed ARM64 web console can run on these supported ADB targets.
         result = adb.selected(serial, "install", "-r", str(path), timeout=180)
         if not any(line.strip() == "Success" for line in result.splitlines()):
             raise ValueError("Android 安装失败：" + result)

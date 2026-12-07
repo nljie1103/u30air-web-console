@@ -79,6 +79,8 @@ class FakeADB:
 
     def shell(self, serial, *args, timeout=20):
         self.commands.append(("shell", serial, *args))
+        if args[:4] == ("ip", "-o", "-4", "addr"):
+            return "2: br0 inet 192.168.0.1/24\n3: wlan0 inet 192.168.1.2/24"
         if args == ("ls", "-a", "/proc"):
             return self.pid
         if args[:2] == ("ls", "-a"):
@@ -184,175 +186,62 @@ class TestDeployment(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SHA256"):
             deployment.parse_release(bad)
 
-    def test_install_and_uninstall(self):
+    def test_install_and_uninstall_delegate_to_device_job(self):
         fake = FakeADB()
         package = deployment.parse_package(package_zip())
-        with patch.object(deployment, "verify_remote_service") as health:
-            url, password = deployment.install_on_device(fake, "usb-1", package, "192.168.0.1")
-        health.assert_called_once()
-        self.assertEqual(url, "http://192.168.0.1:8765")
-        self.assertEqual(len(password), 32)
-        self.assertTrue(any("push" in c for c in fake.commands))
-        self.assertTrue(any("mv" in c for c in fake.commands))
-        fake.version = "releases/2.1.0/desktopd"
-        response = deployment.uninstall_from_device(fake, "usb-1")
-        self.assertIn("卸载", response)
-        self.assertEqual(fake.commands[-1][-2:], ("-rf", adb_client.DATA_DIR))
+        with patch.object(deployment, "run_device_job", return_value={"ok": True, "address": "192.168.0.1:9000"}) as job:
+            url, password = deployment.install_on_device(fake, "usb-1", package, "192.168.0.1", preserve_port=True)
+            self.assertEqual(url, "http://192.168.0.1:9000")
+            self.assertEqual(password, "")
+            request = job.call_args.args[2]
+            self.assertEqual(request["operation"], "deploy")
+            self.assertTrue(request["preserve_port"])
+            self.assertTrue(request["replace"])
+            self.assertIsNone(request["auth_enabled"])
+            self.assertEqual(job.call_args.args[3], package.files)
+            self.assertIn("卸载", deployment.uninstall_from_device(fake, "usb-1"))
+            self.assertEqual(job.call_args.args[2], {"operation":"uninstall"})
+        self.assertFalse(any("push" in c or "rm" in c or "mv" in c for c in fake.commands))
 
     def test_first_install_passwordless_or_one_char_password(self):
         package = deployment.parse_package(package_zip())
-        class CapturingADB(FakeADB):
-            uploaded_config = None
-            def selected(self, serial, *args, timeout=20):
-                if args[0] == "push" and str(args[2]).endswith("auth.json.next"):
-                    self.uploaded_config = json.loads(Path(args[1]).read_text(encoding="utf-8"))
-                return super().selected(serial, *args, timeout=timeout)
-
         for enabled, password in [(False, ""), (True, "1"), (True, "中文")]:
             with self.subTest(enabled=enabled, password=password):
-                adb = CapturingADB()
-                with patch.object(deployment, "verify_remote_service"):
-                    url, result_password = deployment.install_on_device(
-                        adb, "usb-1", package, "192.168.0.1",
-                        auth_enabled=enabled, auth_password=password,
-                    )
+                with patch.object(deployment, "run_device_job", return_value={"ok":True,"address":"192.168.0.1:8765"}) as job:
+                    url, result_password = deployment.install_on_device(FakeADB(), "usb-1", package, "192.168.0.1", auth_enabled=enabled, auth_password=password)
                 self.assertEqual(url,"http://192.168.0.1:8765")
-                self.assertEqual(result_password,password if enabled else "")
-                self.assertEqual(adb.uploaded_config,
-                                 {"enabled":enabled,"password":password if enabled else ""})
-                self.assertTrue(any(c[2:5] == ("mv", "-f", adb_client.DATA_DIR + "/auth.json.next")
-                                    for c in adb.commands if c[0]=="shell"))
-
+                self.assertEqual(result_password,password)
+                request = job.call_args.args[2]
+                self.assertEqual(request["auth_enabled"],enabled)
+                self.assertEqual(request["auth_password"],password)
+                self.assertFalse(request["auth_change_confirmed"])
         with self.assertRaisesRegex(ValueError,"密码"):
-            deployment.install_on_device(
-                FakeADB(),"usb-1",package,"192.168.0.1",
-                auth_enabled=True,auth_password=""
-            )
+            deployment.install_on_device(FakeADB(),"usb-1",package,"192.168.0.1",auth_enabled=True,auth_password="")
 
-    def test_configure_web_login_keeps_running_port(self):
-        class AuthorizedADB(FakeADB):
-            stored = None
-            def __init__(self):
-                super().__init__()
-                self.auth = {"enabled":False,"password":""}
-                self.pid = "1234"
-                self.endpoint = "192.168.0.1:8765"
-            def selected(self,serial,*args,timeout=20):
-                if args[0]=="push" and str(args[2]).endswith("auth.json.edit"):
-                    self.stored=json.loads(Path(args[1]).read_text(encoding="utf-8"))
-                return super().selected(serial,*args,timeout=timeout)
-        adb=AuthorizedADB()
-        with patch.object(deployment,"verify_remote_service") as health:
-            result=deployment.configure_device_auth(adb,"usb-1",True,"a")
-        self.assertTrue(result["enabled"])
-        self.assertEqual(adb.stored,{"enabled":True,"password":"a"})
-        self.assertTrue(any(c[2:5]==("sh",adb_client.DATA_DIR+"/start.sh","192.168.0.1:8765")
-                            for c in adb.commands if c[0]=="shell"))
-        health.assert_called_once()
-        with self.assertRaisesRegex(ValueError,"密码"):
-            deployment.configure_device_auth(adb,"usb-1",True,"")
+    def test_configure_web_login_delegates_to_device_with_confirmation(self):
+        adb = FakeADB()
+        with patch.object(deployment,"run_device_job",return_value={"ok":True,"address":"192.168.0.1:9000"}) as job:
+            self.assertTrue(deployment.configure_device_auth(adb,"usb-1",True,"a")["enabled"])
+        self.assertEqual(job.call_args.args[2],{"operation":"auth","auth_enabled":True,"auth_password":"a","auth_change_confirmed":True})
 
-    def test_same_version_reinstall_uses_staging_and_backup(self):
-        fake = FakeADB()
-        fake.version = "releases/2.1.0/desktopd"
-        with patch.object(deployment, "verify_remote_service") as health:
-            url, password = deployment.install_on_device(
-                fake, "usb-1", deployment.parse_package(package_zip()), "192.168.0.1"
-            )
-        health.assert_called_once()
-        self.assertEqual(url, "http://192.168.0.1:8765")
-        uploads = [c for c in fake.commands if c[0] == "selected" and "push" in c]
-        self.assertTrue(any(c[-1].endswith("desktopd.next") for c in uploads))
-        self.assertFalse(any(c[-1].endswith("/desktopd") for c in uploads))
-        backups = [i for i, c in enumerate(fake.commands) if c[0] == "shell" and c[2] == "cp"]
-        stops = [i for i, c in enumerate(fake.commands) if c[0] == "shell" and c[2:4] == ("sh", adb_client.DATA_DIR + "/stop.sh")]
-        self.assertGreaterEqual(len(backups), 3)
-        self.assertTrue(stops)
-        self.assertLess(max(backups), min(stops))
-        self.assertTrue(any(c[-2:] == ("-f", adb_client.DATA_DIR + "/releases/2.1.0/desktopd.rollback") for c in fake.commands))
+    def test_device_job_error_is_not_reported_as_success(self):
+        package=deployment.parse_package(package_zip())
+        for message in ("disk full","old identity mismatch","recovery retained","service not ready","new endpoint failed"):
+            with self.subTest(message=message), patch.object(deployment,"run_device_job",side_effect=adb_client.ADBError(message)):
+                with self.assertRaisesRegex(adb_client.ADBError,message):
+                    deployment.install_on_device(FakeADB(),"usb-1",package,"192.168.0.1")
 
-    def test_same_version_failure_restores_executable(self):
-        fake = FakeADB()
-        fake.version = "releases/2.1.0/desktopd"
-        with patch.object(deployment, "verify_remote_service", side_effect=adb_client.ADBError("new server crashed")):
-            with self.assertRaisesRegex(adb_client.ADBError, "new server crashed"):
-                deployment.install_on_device(fake, "usb-1", deployment.parse_package(package_zip()), "192.168.0.1")
-        commands = fake.commands
-        self.assertTrue(any(c[2:4] == ("cp", adb_client.DATA_DIR + "/releases/2.1.0/desktopd.rollback") for c in commands))
+    def test_invalid_result_address_rejected(self):
+        with patch.object(deployment,"run_device_job",return_value={"ok":True,"address":"8.8.8.8:8765"}):
+            with self.assertRaisesRegex(adb_client.ADBError,"监听地址"):
+                deployment.install_on_device(FakeADB(),"usb-1",deployment.parse_package(package_zip()),"192.168.0.1")
 
-    def test_refuses_old_pid_without_new_process(self):
-        fake = FakeADB()
-        fake.version = "releases/2.1.0/desktopd"
-        fake.pid = "1234"
-        old_shell = fake.shell
-        def with_pid(serial, *args, timeout=20):
-            if args == ("cat", adb_client.DATA_DIR + "/server.pid"):
-                fake.commands.append(("shell", serial, *args))
-                return "1234"
-            return old_shell(serial, *args, timeout=timeout)
-        fake.shell = with_pid
-        with patch.object(deployment, "verify_remote_service") as health:
-            with self.assertRaisesRegex(adb_client.ADBError, "保留备份"):
-                deployment.install_on_device(fake, "usb-1", deployment.parse_package(package_zip()), "192.168.0.1")
-        self.assertTrue(all(call.args[2] == "2.1.0" for call in health.call_args_list))
-
-    def test_install_restore_old_version_when_start_fails(self):
-        fake = FakeADB()
-        fake.fail_start = True
-        with self.assertRaises(adb_client.ADBError):
-            deployment.install_on_device(fake, "usb-1", deployment.parse_package(package_zip()), "192.168.0.1")
-        restores = [c for c in fake.commands if "releases/2.0.0/desktopd" in c]
-        self.assertTrue(restores)
-
-    def test_install_rolls_back_when_health_fails(self):
-        fake = FakeADB()
-        with patch.object(deployment, "verify_remote_service", side_effect=adb_client.ADBError("service not ready")):
-            with self.assertRaisesRegex(adb_client.ADBError, "service not ready"):
-                deployment.install_on_device(fake, "usb-1", deployment.parse_package(package_zip()), "192.168.0.1")
-        self.assertTrue(any("releases/2.0.0/desktopd" in command for command in fake.commands))
-
-    def test_rebind_failure_restores_original_endpoint_and_health(self):
-        fake = FakeADB()
-        fake.pid = "1234"
-        fake.endpoint = "192.168.0.1:9000"
-        with patch.object(deployment, "verify_remote_service", side_effect=[adb_client.ADBError("new endpoint failed"), None]) as health:
-            with self.assertRaisesRegex(adb_client.ADBError, "new endpoint failed"):
-                deployment.install_on_device(fake, "usb-1", deployment.parse_package(package_zip()), "192.168.1.2")
-        starts = [c[-1] for c in fake.commands if c[2:4] == ("sh", adb_client.DATA_DIR+"/start.sh")]
-        self.assertEqual(starts, ["192.168.1.2:8765", "192.168.0.1:9000"])
-        self.assertEqual([c.args[2] for c in health.call_args_list], ["2.1.0","2.0.0"])
-
-    def test_auth_backup_failure_never_stops_or_removes_live_auth(self):
-        fake = FakeADB()
-        fake.auth = {"enabled":True,"password":"original"}
-        original = fake.shell
-        def disk_full(serial,*args,timeout=20):
-            if args[:2] == ("cp",adb_client.DATA_DIR+"/auth.json"):
-                raise adb_client.ADBError("disk full")
-            return original(serial,*args,timeout=timeout)
-        fake.shell=disk_full
-        with self.assertRaisesRegex(adb_client.ADBError,"disk full"):
-            deployment.install_on_device(fake,"usb-1",deployment.parse_package(package_zip()),"192.168.0.1",auth_enabled=False)
-        self.assertFalse(any(c[2:4]==("sh",adb_client.DATA_DIR+"/stop.sh") for c in fake.commands))
-        self.assertFalse(any(c[2:]==("rm","-f",adb_client.DATA_DIR+"/auth.json") for c in fake.commands))
-
-    def test_auth_recovery_failure_retains_original_backup(self):
+    def test_unreadable_network_aborts_before_staging(self):
         fake=FakeADB()
-        fake.auth={"enabled":True,"password":"original"}
-        fake.pid="1234"
-        with patch.object(deployment,"verify_remote_service",side_effect=adb_client.ADBError("connection lost")):
-            with self.assertRaisesRegex(adb_client.ADBError,"保留备份"):
-                deployment.configure_device_auth(fake,"usb-1",True,"new")
-        self.assertTrue(any(c[2:4]==("cp",adb_client.DATA_DIR+"/auth.json.before-edit") for c in fake.commands))
-        self.assertFalse(any(c[2:]==("rm","-f",adb_client.DATA_DIR+"/auth.json.before-edit") for c in fake.commands))
-
-    def test_first_install_failure_clears_version_pointer(self):
-        fake = FakeADB()
-        fake.version = ""
-        with patch.object(deployment, "verify_remote_service", side_effect=adb_client.ADBError("health unavailable")):
-            with self.assertRaises(adb_client.ADBError):
-                deployment.install_on_device(fake, "usb-1", deployment.parse_package(package_zip()), "192.168.0.1")
-        self.assertTrue(any(c[-3:] == ("rm", "-f", adb_client.DATA_DIR+"/current") for c in fake.commands))
+        with patch.object(fake,"shell",side_effect=adb_client.ADBError("permission denied")), patch.object(deployment,"run_device_job") as job:
+            with self.assertRaisesRegex(adb_client.ADBError,"网络接口"):
+                deployment.install_on_device(fake,"usb-1",deployment.parse_package(package_zip()),"192.168.0.1")
+            job.assert_not_called()
 
     def test_adb_forwarded_health_verification(self):
         class Response:

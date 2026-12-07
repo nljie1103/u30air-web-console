@@ -15,6 +15,10 @@ import (
 // startLocalHealth opens a loopback-only health check for ADB forwarding.
 // It never exposes device controls or secrets through the health port.
 func startLocalHealth(state string, ready *atomic.Bool) error {
+	id, err := processIdentity(os.Getpid())
+	if err != nil {
+		return err
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -33,7 +37,7 @@ func startLocalHealth(state string, ready *atomic.Bool) error {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status": "ok", "version": version, "ready": ready.Load(),
+			"status": "ok", "version": version, "ready": ready.Load(), "pid": os.Getpid(), "start": id.Start,
 		})
 	})
 	server := &http.Server{

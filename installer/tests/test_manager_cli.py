@@ -33,6 +33,7 @@ case "$*" in
   "-s usb-test get-state") printf 'device\\n' ;;
   "-s usb-test shell ip -o -4 addr show") printf '2: wlan0 inet 192.168.1.20/24 scope global wlan0\n' ;;
   "-s usb-test shell getprop ro.product.cpu.abi") printf 'arm64-v8a\\n' ;;
+  "-s usb-test shell mktemp -d /data/local/tmp/.awd-job-XXXXXXXXXXXX") printf '/data/local/tmp/.awd-job-123456789abc\\n' ;;
   "-s usb-test shell readlink /data/local/tmp/android-web-desktop/current")
       printf '%s\\n' "$AWD_FAKE_CURRENT" ;;
   "-s usb-test shell cat /data/local/tmp/android-web-desktop/password.txt")
@@ -72,9 +73,11 @@ esac
         result = self.run_installer("releases/2.2.1/desktopd")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         commands = self.log.read_text()
-        self.assertIn("desktopd.next", commands)
-        self.assertIn("start.sh.next", commands)
-        self.assertIn("stop.sh.next", commands)
+        self.assertIn("push desktopd /data/local/tmp/.awd-job-123456789abc/desktopd", commands)
+        self.assertIn("push installer/start.sh /data/local/tmp/.awd-job-123456789abc/start.sh", commands)
+        self.assertIn("push installer/stop.sh /data/local/tmp/.awd-job-123456789abc/stop.sh", commands)
+        self.assertIn("-submit-job", commands)
+        self.assertIn("-wait-job", commands)
         self.assertNotIn("push desktopd /data/local/tmp/android-web-desktop/releases/2.2.2/desktopd\n", commands)
 
 

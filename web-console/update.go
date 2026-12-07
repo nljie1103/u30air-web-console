@@ -17,7 +17,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -32,8 +31,6 @@ type release struct {
 	URL     string
 	Digest  string
 }
-
-var releaseTagRe = regexp.MustCompile("^v([0-9]+)[.]([0-9]+)[.]([0-9]+)$")
 
 func newer(a, b string) bool {
 	parse := func(v string) [3]int {
@@ -144,25 +141,19 @@ func unpackBinary(data []byte) ([]byte, error) {
 	}
 	return nil, errors.New("ZIP 不包含 desktopd")
 }
-func symlinkSwap(state, target string) error {
-	curr := filepath.Join(state, "current")
-	next := curr + ".new"
-	_ = os.Remove(next)
-	if err := os.Symlink(target, next); err != nil {
-		return err
-	}
-	return os.Rename(next, curr)
-}
-func (a *app) install(ctx context.Context, rel release) error {
-	previous, err := os.Readlink(filepath.Join(a.state, "current"))
-	if err != nil || !releasePathRE.MatchString(previous) {
-		return errors.New("未找到当前安装版本；请先执行一次安装器")
-	}
-	lock, err := acquireMaintenance(a.state)
+func (a *app) install(ctx context.Context, rel release, request *http.Request) error {
+	lock, err := acquireWriteMaintenance(a.state)
 	if err != nil {
 		return errors.New("服务正在维护")
 	}
 	defer lock.Close()
+	if !a.authed(request) {
+		return errors.New("登录状态已变化")
+	}
+	previous, err := os.Readlink(filepath.Join(a.state, "current"))
+	if err != nil || !releasePathRE.MatchString(previous) {
+		return errors.New("未找到当前安装版本；请先执行一次安装器")
+	}
 	parent, err := readServiceIdentity(a.state)
 	if err != nil || parent.PID != os.Getpid() || parent.Exe != filepath.Join(a.state, previous) {
 		return errors.New("当前服务身份无法确认，取消更新")
@@ -196,20 +187,23 @@ func (a *app) install(ctx context.Context, rel release) error {
 	if err != nil {
 		return err
 	}
-	targetRel := filepath.Join("releases", rel.Version, "desktopd")
-	target := filepath.Join(a.state, targetRel)
-	if err = os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+	stage, err := os.MkdirTemp(filepath.Dir(a.state), ".awd-job-web")
+	if err != nil {
 		return err
 	}
-	tmp := target + ".part"
-	if err = os.WriteFile(tmp, binary, 0700); err != nil {
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+	if err = durableWrite(filepath.Join(stage, "desktopd"), binary, 0700); err != nil {
 		return err
 	}
-	if err = os.Chmod(tmp, 0700); err != nil {
-		return err
-	}
-	if err = os.Rename(tmp, target); err != nil {
-		return err
+	for _, name := range []string{"start.sh", "stop.sh"} {
+		if err = copyFile(filepath.Join(a.state, name), filepath.Join(stage, name), 0700); err != nil {
+			return err
+		}
 	}
 	oldbin := filepath.Join(a.state, previous)
 	if _, err = os.Stat(oldbin); err != nil {
@@ -219,7 +213,7 @@ func (a *app) install(ctx context.Context, rel release) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(oldbin, "-update-helper", "-previous", previous, "-expected", rel.Version, "-listen", a.addr, "-state-dir", a.state, "-parent-pid", strconv.Itoa(parent.PID), "-parent-start", parent.Start)
+	cmd := exec.Command(oldbin, "-update-helper", "-update-stage", stage, "-previous", previous, "-expected", rel.Version, "-listen", a.addr, "-state-dir", a.state, "-parent-pid", strconv.Itoa(parent.PID), "-parent-start", parent.Start)
 	cmd.ExtraFiles = []*os.File{lock}
 	cmd.Stdout = out
 	cmd.Stderr = out
@@ -229,13 +223,23 @@ func (a *app) install(ctx context.Context, rel release) error {
 		_ = out.Close()
 		return err
 	}
-	_ = cmd.Process.Release()
 	_ = out.Close()
+	handedOff = true
+	// Reap the specific helper. If it exits before replacing this daemon,
+	// the same live instance must be able to retry once the flock releases.
+	go func() {
+		err := cmd.Wait()
+		_ = os.RemoveAll(stage)
+		if err != nil {
+			log.Printf("update helper exited: %v", err)
+		}
+		a.updater.Lock()
+		a.updating = false
+		a.updater.Unlock()
+	}()
 	return nil
 }
-func updateHelper(addr, state, previous, expected string, parentPID int, parentStart string) {
-	// fd 3 inherits the same exclusive flock from the initiating daemon.
-	// Keep it open through the new service health check and any rollback.
+func updateHelper(addr, state, previous, expected, stage string, parentPID int, parentStart string) {
 	lock := os.NewFile(3, "update.lock")
 	if lock == nil {
 		log.Println("missing maintenance lock")
@@ -243,50 +247,34 @@ func updateHelper(addr, state, previous, expected string, parentPID int, parentS
 	}
 	defer lock.Close()
 	unix.CloseOnExec(int(lock.Fd()))
+	held, err := lock.Stat()
+	actual, actualErr := os.Stat(filepath.Join(state, "update.lock"))
+	if err != nil || actualErr != nil || !os.SameFile(held, actual) || unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		log.Println("invalid maintenance lock")
+		return
+	}
+	if err := validateJobDirectory(state, stage); err != nil {
+		log.Println(err)
+		return
+	}
+	defer os.RemoveAll(stage)
 	if !releasePathRE.MatchString(previous) || !releaseTagRe.MatchString("v"+expected) || parentStart == "" {
 		return
 	}
 	parent := serviceIdentity{PID: parentPID, Start: parentStart, Exe: filepath.Join(state, previous)}
 	time.Sleep(3 * time.Second)
-	if err := stopIdentity(parent); err != nil {
-		log.Println("旧服务身份或停止检查失败:", err)
+	id, err := readServiceIdentity(state)
+	if err != nil || id != parent {
+		log.Println("parent changed")
 		return
 	}
-	targetRel := filepath.Join("releases", expected, "desktopd")
-	if err := symlinkSwap(state, targetRel); err != nil {
-		log.Println("版本切换失败，尝试恢复旧服务:", err)
-		if cmd, e := launchManaged(state, addr); e == nil {
-			_ = cmd.Process.Release()
-		}
+	if err := recoveryClear(state); err != nil {
+		log.Println(err)
 		return
 	}
-	child, err := launchManaged(state, addr)
-	if err == nil && waitHealth(addr, expected, 18) {
-		_ = child.Process.Release()
-		log.Println("更新已完成:", expected)
+	if err := deployTransaction(state, stage, deploymentRequest{Operation: "deploy", Version: expected, Address: addr}, lock); err != nil {
+		log.Println("更新失败:", err)
 		return
 	}
-	log.Println("新版本健康检查未通过，恢复上一版本:", err)
-	if child != nil {
-		_ = child.Process.Kill()
-		_ = child.Wait()
-	}
-	_ = os.Remove(filepath.Join(state, "server.pid"))
-	_ = os.Remove(filepath.Join(state, "server.identity"))
-	if err = symlinkSwap(state, previous); err != nil {
-		log.Println("回滚失败:", err)
-		return
-	}
-	restored, err := launchManaged(state, addr)
-	if err != nil {
-		log.Println("恢复旧版本失败:", err)
-		return
-	}
-	_ = restored.Process.Release()
-	oldVersion := strings.Split(previous, "/")[1]
-	if !waitHealth(addr, oldVersion, 18) {
-		log.Println("旧版本恢复未通过健康检查")
-		return
-	}
-	log.Println("已恢复上一版本:", oldVersion)
+	log.Println("更新完成:", expected)
 }

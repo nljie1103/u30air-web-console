@@ -56,6 +56,13 @@ function Check {
   Write-Host ("PASS: {0} / {1}" -f $Scenario,$ShouldSucceed)
 }
 Check "one" $true "usb-001"
+Check "one" $true "usb-001" @("-Port","1024")
+Check "one" $true "usb-001" @("-Port","65535")
+Check "one" $true "usb-001" @("-Port","08765")
+Check "one" $false "The web port must be between" @("-Port","1023")
+Check "one" $false "The web port must be between" @("-Port","65536")
+Check "one" $false "Invalid decimal web port" @("-Port","0x223d")
+Check "one" $false "Invalid decimal web port" @("-Port","1e4")
 Check "unauthorized" $false "unauthorized"
 Check "offline" $false "offline"
 Check "empty" $false "No ADB devices detected"

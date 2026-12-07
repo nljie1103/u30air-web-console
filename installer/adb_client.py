@@ -5,6 +5,8 @@ All Android commands use fixed argument arrays, never a user-supplied shell.
 from __future__ import annotations
 
 import ipaddress
+import json
+import shlex
 import os
 from pathlib import Path
 import re
@@ -81,6 +83,30 @@ class Device:
     detail: str = ""
 
 
+ADB_DISTRIBUTION = ("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")
+ADB_DIRECTORY_RE = re.compile(r"platform-tools(?:-[0-9a-f]{32})?")
+
+
+def managed_adb_candidates(base: Path) -> list[Path]:
+    """Recover complete published distributions even if settings were lost."""
+    complete = []
+    try:
+        for directory in base.iterdir():
+            if not ADB_DIRECTORY_RE.fullmatch(directory.name) or not directory.is_dir() or directory.is_symlink():
+                continue
+            try:
+                for name in ADB_DISTRIBUTION:
+                    with (directory / name).open("rb") as stream:
+                        if stream.read(2) != b"MZ":
+                            raise ValueError("incomplete Windows distribution")
+                complete.append((directory.stat().st_mtime_ns, directory.name, directory / "adb.exe"))
+            except (OSError, ValueError):
+                continue
+    except OSError:
+        pass
+    return [item[2] for item in sorted(complete, reverse=True)]
+
+
 def locate_adb() -> Path | None:
     exe_dir = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
     if getattr(sys, "frozen", False) and os.environ.get("AWD_MANAGER_DIR"):
@@ -90,7 +116,7 @@ def locate_adb() -> Path | None:
     candidates = [
         exe_dir / "adb.exe",
         exe_dir / "platform-tools" / "adb.exe",
-        Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AndroidWebDesktop" / "platform-tools" / "adb.exe",
+        *managed_adb_candidates(Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AndroidWebDesktop"),
         Path.home() / "AppData" / "Local" / "Android" / "Sdk" / "platform-tools" / "adb.exe",
     ]
     found = shutil.which("adb")
@@ -208,28 +234,54 @@ def parse_lan_ips(output: str) -> list[str]:
     ]
 
 
-def read_running_listener(adb, serial: str, pid: str | None = None) -> str:
-    if pid is None:
-        pid = adb.shell(serial, "cat", DATA_DIR + "/server.pid", timeout=5).strip()
-    if not pid.isascii() or not pid.isdecimal() or not 1 < int(pid) < 2**31:
-        raise ADBError("服务 PID 无效")
-    command = adb.shell(serial, "cat", f"/proc/{pid}/cmdline", timeout=5)
-    args = command.split("\x00")
-    executable = args[0]
-    if executable != DATA_DIR + "/current" and not (
-        executable.startswith(DATA_DIR + "/") and
-        VERSION_RE.fullmatch(executable[len(DATA_DIR)+1:])
-    ):
-        raise ADBError("服务进程身份不匹配")
+def read_running_listener(adb, serial: str) -> str:
+    """One remote snapshot: validate current target, executable, argv and PID start."""
+    script = r"""set -eu
+base=__BASE__
+pid=$(cat "$base/server.pid")
+case "$pid" in ''|*[!0-9]*) exit 1 ;; esac
+[ "$pid" -gt 1 ]
+exe=$(readlink "/proc/$pid/exe")
+link=$(readlink "$base/current")
+stat=$(cat "/proc/$pid/stat")
+identity=-
+if [ -e "$base/server.identity" ]; then identity=$(cat "$base/server.identity"); fi
+printf '%s\n' "$pid" "$exe" "$link" "$stat" "$identity"
+cat "/proc/$pid/cmdline"
+printf '\n'
+cat "/proc/$pid/stat"
+readlink "/proc/$pid/exe"
+cat "$base/server.pid"
+""".replace("__BASE__", shlex.quote(DATA_DIR))
+    raw = adb.shell(serial, "sh", "-c", shlex.quote(script), timeout=8)
     try:
-        index = args.index("-listen")
-        endpoint = args[index+1]
-    except (ValueError, IndexError):
-        endpoint = next((arg[8:] for arg in args if arg.startswith("-listen=")), "")
-    host, sep, port = endpoint.partition(":")
-    if not sep or not is_rfc1918(host) or not port.isascii() or not port.isdecimal() or not 1024 <= int(port) <= 65535:
-        raise ADBError("服务监听地址无效")
-    return f"{host}:{int(port)}"
+        pid, exe, link, stat, identity, command, stat_again, exe_again, pid_again = raw.splitlines()
+        match = VERSION_RE.fullmatch(link)
+        if not match or exe != DATA_DIR + "/" + link or exe_again != exe or pid_again != pid:
+            raise ValueError("invalid release identity")
+        if not pid.isascii() or not pid.isdecimal() or not 1 < int(pid) < 2**31:
+            raise ValueError("invalid PID")
+        def start_time(value):
+            tail = value.rsplit(")", 1)[1].split()
+            if len(tail) < 20 or tail[0] == "Z" or not tail[19].isdigit():
+                raise ValueError("invalid proc stat")
+            return tail[19]
+        started = start_time(stat)
+        if started != start_time(stat_again):
+            raise ValueError("PID reused")
+        major = int(match.group(1).split(".")[0])
+        if major >= 3:
+            if json.loads(identity) != {"PID":int(pid),"Start":started,"Exe":exe}:
+                raise ValueError("identity record mismatch")
+        args = command.rstrip("\x00").split("\x00")
+        if len(args) != 5 or args[0] not in (DATA_DIR + "/current", exe) or args[1] != "-listen" or args[3:] != ["-state-dir",DATA_DIR]:
+            raise ValueError("service argv mismatch")
+        host, sep, port = args[2].partition(":")
+        if not sep or not is_rfc1918(host) or not port.isascii() or not port.isdecimal() or not 1024 <= int(port) <= 65535:
+            raise ValueError("invalid listener")
+        return f"{host}:{int(port)}"
+    except (ValueError, TypeError, IndexError, KeyError) as exc:
+        raise ADBError("无法确认服务进程身份或监听地址") from exc
 
 
 class ADB:
@@ -285,8 +337,50 @@ class ADB:
                 self.shell(serial, "ip", "-o", "-4", "addr", "show", timeout=9)
             )
 
-        def version_request() -> str:
-            return self.shell(serial, "readlink", DATA_DIR + "/current", timeout=8).strip()
+        def version_request() -> tuple[str | None, str]:
+            # A single, successful filesystem snapshot is required to distinguish
+            # confirmed absence, broken pointers and unreadable installation state.
+            script = r"""# AWD_INSTALL_STATE
+set -eu
+base=__BASE__
+if entries=$(ls -a "$base" 2>/dev/null); then
+  printf 'dir\n%s\n--AWD-END--\n' "$entries"
+  if [ -L "$base/current" ]; then
+    link=$(readlink "$base/current")
+    if [ -f "$base/current" ] && [ -x "$base/current" ]; then
+      printf 'exec\n%s\n' "$link"
+    else
+      printf 'broken\n%s\n' "$link"
+    fi
+  else
+    printf 'none\n'
+  fi
+else
+  printf 'parent\n'
+  ls -a "$(dirname "$base")"
+fi
+""".replace("__BASE__", shlex.quote(DATA_DIR))
+            try:
+                lines = self.shell(serial,"sh","-c",shlex.quote(script),timeout=8).splitlines()
+                if lines[0] == "parent":
+                    entries = set(lines[1:])
+                    if {".",".."} <= entries and DATA_DIR.rsplit("/",1)[1] not in entries:
+                        return None,"absent"
+                elif lines[0] == "dir":
+                    boundary = lines.index("--AWD-END--")
+                    entries = set(lines[1:boundary])
+                    tail = lines[boundary+1:]
+                    if not {".",".."} <= entries or "deployment-recovery" in entries or any(x.endswith((".rollback",".before-edit")) for x in entries):
+                        return None,"unknown"
+                    if len(tail)==2 and tail[0]=="exec" and "current" in entries:
+                        match = VERSION_RE.fullmatch(tail[1])
+                        if match:
+                            return match.group(1),"installed"
+                    if tail == ["none"] and not entries - {".","..","update.lock","server.lock","server.log","update.log"}:
+                        return None,"absent"
+            except (ADBError,OSError,ValueError,IndexError):
+                pass
+            return None,"unknown"
 
         def listener_request() -> str:
             return read_running_listener(self, serial)
@@ -305,7 +399,7 @@ class ADB:
                 try:
                     value = future.result()
                 except (ADBError, OSError, ValueError):
-                    value = {"props": {k: "未知" for k in props}, "network": [], "version": "", "listener": ""}[key]
+                    value = {"props": {k: "未知" for k in props}, "network": [], "version": (None, "unknown"), "listener": ""}[key]
                 if key == "props":
                     values.update(value)
                 elif key == "network":
@@ -315,11 +409,10 @@ class ADB:
                     ]
                     values["suggested_ip"] = values["ips"][0] if values["ips"] else ""
                 elif key == "version":
-                    match = VERSION_RE.fullmatch(value)
-                    values["installed_version"] = match.group(1) if match else None
+                    values["installed_version"], values["install_state"] = value
                 elif key == "listener":
                     values["listening_address"] = value
-        values["install_status"] = "已安装" if values["installed_version"] else "未安装"
+        values["install_status"] = {"installed": "已安装", "absent": "未安装", "unknown": "状态未知"}[values["install_state"]]
         return values
 
     def packages(self, serial: str, system: bool = False) -> list[str]:

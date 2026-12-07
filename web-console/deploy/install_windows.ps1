@@ -5,7 +5,7 @@ param(
   [string]$DeviceSerial = "",
   [string]$ConnectAddress = "",
   [string]$BindIp = "",
-  [int]$Port = 8765,
+  [string]$Port = "8765",
   [switch]$NonInteractive,
   [switch]$DiagnoseOnly
 )
@@ -115,7 +115,9 @@ function Get-DeviceIps {
   return $ips
 }
 
-if ($Port -lt 1024 -or $Port -gt 65535) { throw "The web port must be between 1024 and 65535." }
+if ($Port -cnotmatch '^[0-9]{1,5}$') { throw "Invalid decimal web port." }
+[int]$webPort = [int]$Port
+if ($webPort -lt 1024 -or $webPort -gt 65535) { throw "The web port must be between 1024 and 65535." }
 $cmd = Get-Command $AdbPath -ErrorAction SilentlyContinue
 if ($cmd) { $adbExe = $cmd.Source } elseif (Test-Path -LiteralPath $AdbPath) { $adbExe = (Resolve-Path $AdbPath).Path } else {
   throw "ADB not found. Install Android Platform Tools and make adb available in PATH."
@@ -153,7 +155,7 @@ if ($BindIp) {
 }
 if (-not $ip -or $ip -notmatch '^\d{1,3}(?:\.\d{1,3}){3}$') {throw "Invalid device IP."}
 Normalize-Address ("{0}:5555" -f $ip) | Out-Null
-$address=("{0}:{1}" -f $ip,$Port)
+$address=("{0}:{1}" -f $ip,$webPort)
 Write-Host ("Installing v{0} for {1}" -f $ver,$address) -ForegroundColor Cyan
 
 # Upload and verify BEFORE interrupting the existing service.
@@ -162,14 +164,36 @@ try { $oldLink = (Run-Adb -ArgList @("-s",$serial,"shell","readlink","$remote/cu
 if ($oldLink -eq "releases/$ver/desktopd") {
   throw "This version is already installed. For a safe same-version reinstall, use Windows Manager."
 }
-$dest="$remote/releases/$ver/desktopd"
-Run-Adb -ArgList @("-s",$serial,"shell","mkdir","-p","$remote/releases/$ver") | Out-Null
-# Stage new binaries before stopping any existing service.
-Run-Adb -ArgList @("-s",$serial,"push",$binaryPath,"$dest.next") | Out-Null
-Run-Adb -ArgList @("-s",$serial,"push",(Join-Path $root "start.sh"),"$remote/start.sh.next") | Out-Null
-Run-Adb -ArgList @("-s",$serial,"push",(Join-Path $root "stop.sh"),"$remote/stop.sh.next") | Out-Null
-Run-Adb -ArgList @("-s",$serial,"shell","chmod","700","$dest.next","$remote/start.sh.next","$remote/stop.sh.next") | Out-Null
-# The new binary runs the same device-side deployment transaction as Linux/macOS.
-Write-Host (Run-Adb -ArgList @("-s",$serial,"shell","$dest.next","-deploy-version",$ver,"-listen",$address,"-state-dir",$remote))
-Write-Host ("Web console: http://{0}" -f $address) -ForegroundColor Green
-Write-Host "Existing login settings preserved. For a first installation, read password.txt using authorized ADB."
+$stage="/data/local/tmp/.awd-job-$([Guid]::NewGuid().ToString('N'))"
+$request=[IO.Path]::GetTempFileName()
+$created=$false
+$submitted=$false
+try {
+  Run-Adb -ArgList @("-s",$serial,"shell","mkdir","-m","700",$stage) | Out-Null
+  $created=$true
+  $json=@{operation="deploy";version=$ver;address=$address} | ConvertTo-Json -Compress
+  [IO.File]::WriteAllText($request,$json,(New-Object System.Text.UTF8Encoding($false)))
+  Run-Adb -ArgList @("-s",$serial,"push",$binaryPath,"$stage/desktopd") | Out-Null
+  Run-Adb -ArgList @("-s",$serial,"push",(Join-Path $root "start.sh"),"$stage/start.sh") | Out-Null
+  Run-Adb -ArgList @("-s",$serial,"push",(Join-Path $root "stop.sh"),"$stage/stop.sh") | Out-Null
+  Run-Adb -ArgList @("-s",$serial,"push",$request,"$stage/request.json") | Out-Null
+  Run-Adb -ArgList @("-s",$serial,"shell","chmod","700","$stage/desktopd") | Out-Null
+  Run-Adb -ArgList @("-s",$serial,"shell","chmod","600","$stage/request.json") | Out-Null
+  $submitted=$true
+  Run-Adb -ArgList @("-s",$serial,"shell","$stage/desktopd","-submit-job",$stage,"-state-dir",$remote) | Out-Null
+  Write-Host (Run-Adb -ArgList @("-s",$serial,"shell","$stage/desktopd","-wait-job",$stage,"-state-dir",$remote))
+  Write-Host ("Web console: http://{0}" -f $address) -ForegroundColor Green
+  Write-Host "Existing login settings preserved. For a first installation, read password.txt using authorized ADB."
+} catch {
+  if ($submitted) { Write-Warning "If the job is pending, inspect $stage/result.json; do not repeat blindly." }
+  throw
+} finally {
+  Remove-Item -LiteralPath $request -ErrorAction SilentlyContinue
+  if ($created) {
+    $cleanup = -not $submitted
+    if ($submitted) {
+      try { Run-Adb -ArgList @("-s",$serial,"shell","test","-f","$stage/result.json") | Out-Null; $cleanup=$true } catch {}
+    }
+    if ($cleanup) { try { Run-Adb -ArgList @("-s",$serial,"shell","rm","-rf",$stage) | Out-Null } catch {} }
+  }
+}

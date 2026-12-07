@@ -9,11 +9,12 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import tempfile
 import threading
 from typing import Any
 import webbrowser
 
-from adb_client import ADB, ADBError, locate_adb, validate_lan_endpoint, read_running_listener
+from adb_client import ADB, ADBError, locate_adb, validate_lan_endpoint
 from version import APP_VERSION
 from apk import install_apk
 from deployment import (
@@ -41,15 +42,31 @@ class DesktopBridge:
 
     def _load_settings(self) -> dict:
         try:
-            return json.loads(self.settings_file.read_text(encoding="utf-8"))
+            data = json.loads(self.settings_file.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return {}
+            if not isinstance(data.get("adb_path", ""), str):
+                data.pop("adb_path", None)
+            ips = data.get("device_web_ips", {})
+            data["device_web_ips"] = {k: v for k, v in ips.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(ips, dict) else {}
+            return data
         except (OSError, ValueError):
             return {}
 
     def _save_settings(self) -> None:
-        self.settings_file.write_text(
-            json.dumps(self.settings, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        with self._lock:
+            temp = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.settings_file.parent,
+                                                 prefix=".manager-settings-", delete=False) as stream:
+                    temp = Path(stream.name)
+                    json.dump(self.settings, stream, ensure_ascii=False, indent=2)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temp, self.settings_file)
+            finally:
+                if temp is not None:
+                    temp.unlink(missing_ok=True)
 
     def log(self, message: str, level: str = "info") -> None:
         now = datetime.now().strftime("%H:%M:%S")
@@ -120,8 +137,13 @@ class DesktopBridge:
                 stored = {}
             stored = {k: v for k, v in stored.items() if isinstance(k, str) and isinstance(v, str)}
             stored[serial] = ip
+            previous = self.settings.copy()
             self.settings["device_web_ips"] = stored
-            self._save_settings()
+            try:
+                self._save_settings()
+            except OSError as exc:
+                self.settings = previous
+                self.log("设备操作成功，但本地 IP 偏好保存失败：" + str(exc), "error")
 
     def list_apps(self, serial: str, system: bool = False) -> list[dict]:
         adb = self._ready(serial)
@@ -138,18 +160,25 @@ class DesktopBridge:
         p = Path(path)
         if not p.is_file() or p.name.lower() != ("adb.exe" if os.name == "nt" else "adb"):
             raise ValueError("请选择有效的 adb 可执行文件")
-        self.adb_path = p
-        self.settings["adb_path"] = str(p)
-        self._save_settings()
+        self._commit_adb_path(p)
         self.log("已设置 ADB 路径：" + str(p))
         return str(p)
+
+    def _commit_adb_path(self, path: Path) -> None:
+        with self._lock:
+            previous = self.settings.copy()
+            self.settings["adb_path"] = str(path)
+            try:
+                self._save_settings()
+            except Exception:
+                self.settings = previous
+                raise
+            self.adb_path = path
 
     def install_official_adb(self) -> str:
         def operation():
             path = official_adb_download(lambda msg: self.log(msg))
-            self.adb_path = path
-            self.settings["adb_path"] = str(path)
-            self._save_settings()
+            self._commit_adb_path(path)
             return str(path)
         return self._execute("下载 Google 官方 Platform Tools", operation)
 
@@ -161,17 +190,8 @@ class DesktopBridge:
         # App URLs must refer to a local device address, not an arbitrary URL.
         return validate_lan_endpoint(ip + ":5555").split(":")[0]
 
-    @staticmethod
-    def _deployment_port(adb: ADB, serial: str) -> int:
-        try:
-            return int(read_running_listener(adb, serial).rsplit(":", 1)[1])
-        except ADBError:
-            # install_on_device itself distinguishes a stopped/absent service
-            # from an invalid running service before mutating anything.
-            return 8765
-
     def install_latest(self, serial: str, ip: str, auth_enabled: bool | None = None,
-                       auth_password: str = "") -> dict:
+                       auth_password: str = "", auth_change_confirmed: bool = False) -> dict:
         def operation():
             adb = self._ready(serial)
             release = fetch_release()
@@ -180,16 +200,18 @@ class DesktopBridge:
             if package.version != release["version"]:
                 raise ValueError("安装包版本和 Release 不一致")
             url, password = install_on_device(
-                adb, serial, package, self._validate_ip(ip), self._deployment_port(adb, serial),
+                adb, serial, package, self._validate_ip(ip), preserve_port=True,
                 progress=lambda msg: self.log(msg),
                 auth_enabled=auth_enabled, auth_password=auth_password,
+                auth_change_confirmed=auth_change_confirmed,
             )
             self._remember_device_ip(serial, self._validate_ip(ip))
             return {"url": url, "password": password, "version": package.version, "auth_kept": auth_enabled is None}
         return self._execute("安装最新版 · " + serial, operation)
 
     def install_local(self, serial: str, ip: str, file_path: str,
-                      auth_enabled: bool | None = None, auth_password: str = "") -> dict:
+                      auth_enabled: bool | None = None, auth_password: str = "",
+                      auth_change_confirmed: bool = False) -> dict:
         def operation():
             adb = self._ready(serial)
             p = Path(file_path)
@@ -197,9 +219,10 @@ class DesktopBridge:
                 raise ValueError("本地安装包不存在或格式错误")
             package = parse_package(p.read_bytes())
             url, password = install_on_device(
-                adb, serial, package, self._validate_ip(ip), self._deployment_port(adb, serial),
+                adb, serial, package, self._validate_ip(ip), preserve_port=True,
                 progress=lambda msg: self.log(msg),
                 auth_enabled=auth_enabled, auth_password=auth_password,
+                auth_change_confirmed=auth_change_confirmed,
             )
             self._remember_device_ip(serial, self._validate_ip(ip))
             return {"url": url, "password": password, "version": package.version, "auth_kept": auth_enabled is None}

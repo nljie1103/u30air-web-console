@@ -2,7 +2,7 @@ name: Windows WebView2 客户端与 Android ARM64 构建发布
 
 on:
   push:
-    branches: [main]
+    branches: [main, "fix/**"]
   workflow_dispatch:
 
 permissions:
@@ -70,7 +70,19 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force installer/host/build/frontend,dist | Out-Null
           Copy-Item installer/frontend/dist/* installer/host/build/frontend -Recurse -Force
-          python -m PyInstaller --noconfirm --clean --onefile --console --name worker --distpath installer/host/build installer/worker.py
+          New-Item -ItemType Directory -Force installer/build | Out-Null
+          $env:CGO_ENABLED = "0"
+          $env:GOOS = "linux"
+          $env:GOARCH = "arm64"
+          Push-Location web-console
+          try {
+            go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go
+            if ($LASTEXITCODE -ne 0) { throw "Android maintenance helper build failed" }
+          } finally {
+            Pop-Location
+            Remove-Item Env:GOOS,Env:GOARCH -ErrorAction SilentlyContinue
+          }
+          python -m PyInstaller --add-data "installer/build/awd-maintenance:." --noconfirm --clean --onefile --console --name worker --distpath installer/host/build installer/worker.py
           if ($LASTEXITCODE -ne 0) { throw "Python worker build failed" }
           $env:CGO_ENABLED = "0"
           Push-Location installer/host
@@ -196,6 +208,13 @@ jobs:
           (cd dist/package && zip -q -r ../android-web-desktop-arm64.zip README.md VERSION desktopd THIRD_PARTY_NOTICES.md installer)
           unzip -t dist/android-web-desktop-arm64.zip | tail -1
           sha256sum dist/android-web-desktop-arm64.zip dist/windows/AndroidWebDesktopManager.exe dist/windows/AndroidWebDesktopManager-Portable.zip
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          name: android-arm64-candidate
+          path: dist/android-web-desktop-arm64.zip
+          if-no-files-found: error
+          retention-days: 7
       - name: 创建中文 GitHub Release
         if: github.ref == 'refs/heads/main'
         env:

@@ -282,6 +282,16 @@ func (a *app) handler() http.Handler {
 				return
 			}
 			defer a.updater.Unlock()
+			lock, err := acquireWriteMaintenance(a.state)
+			if err != nil {
+				fail(w, 409, "设备正在维护")
+				return
+			}
+			defer lock.Close()
+			if !a.authed(r) {
+				fail(w, 403, "forbidden")
+				return
+			}
 			if err := a.setAuthConfig(*data.Enabled, data.Password); err != nil {
 				fail(w, 400, err.Error())
 				return
@@ -426,6 +436,16 @@ func (a *app) handler() http.Handler {
 			fail(w, 400, "invalid request")
 			return
 		}
+		lock, err := acquireWriteMaintenance(a.state)
+		if err != nil {
+			fail(w, 409, "设备正在维护")
+			return
+		}
+		defer lock.Close()
+		if !a.authed(r) {
+			fail(w, 403, "forbidden")
+			return
+		}
 		valid := func(x int) bool { return x >= 0 && x <= 16384 }
 		var args []string
 		exe := "/system/bin/input"
@@ -556,7 +576,7 @@ func (a *app) handler() http.Handler {
 			e = errors.New("当前没有更新版本")
 		}
 		if e == nil {
-			e = a.install(ctx, rel)
+			e = a.install(ctx, rel, r)
 		}
 		if e != nil {
 			log.Printf("update error: %v", e)
@@ -586,14 +606,28 @@ func main() {
 	addr := flag.String("listen", "192.168.0.1:8765", "设备局域网 IP:端口")
 	state := flag.String("state-dir", stateDefault, "程序数据目录")
 	helper := flag.Bool("update-helper", false, "内部更新进程")
+	updateStage := flag.String("update-stage", "", "更新独立暂存目录")
 	parentPID := flag.Int("parent-pid", 0, "更新进程父 PID")
 	parentStart := flag.String("parent-start", "", "更新父进程启动标识")
 	serviceAction := flag.String("service-action", "", "内部服务控制")
 	checkVersion := flag.String("check-health", "", "等待指定版本就绪")
-	deployVersion := flag.String("deploy-version", "", "内部命令行部署事务")
+	submitJob := flag.String("submit-job", "", "提交设备端维护事务")
+	runJob := flag.String("run-job", "", "执行设备端维护事务")
+	waitJob := flag.String("wait-job", "", "等待设备端维护事务")
 	previous := flag.String("previous", "", "上一版本相对路径")
 	expected := flag.String("expected", "", "目标版本")
+	showVersion := flag.Bool("version", false, "显示版本")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
+	if handled, err := handleJobCommand(*state, *submitJob, *runJob, *waitJob); handled {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	ip, port, e := net.SplitHostPort(*addr)
 	if e != nil {
 		log.Fatal(e)
@@ -607,13 +641,7 @@ func main() {
 		log.Fatal("请指定设备的私有局域网 IPv4；不允许绑定公网或所有网卡")
 	}
 	if *helper {
-		updateHelper(*addr, *state, *previous, *expected, *parentPID, *parentStart)
-		return
-	}
-	if *deployVersion != "" {
-		if err := cliDeploy(*state, *addr, *deployVersion); err != nil {
-			log.Fatal(err)
-		}
+		updateHelper(*addr, *state, *previous, *expected, *updateStage, *parentPID, *parentStart)
 		return
 	}
 	if *serviceAction != "" {
@@ -623,7 +651,7 @@ func main() {
 		return
 	}
 	if *checkVersion != "" {
-		if !waitHealth(*addr, *checkVersion, 20) {
+		if !waitManagedHealth(*state, *addr, *checkVersion, 0, 20) {
 			log.Fatal("服务健康检查失败")
 		}
 		return
@@ -631,6 +659,17 @@ func main() {
 	if err := os.MkdirAll(*state, 0700); err != nil {
 		log.Fatal(err)
 	}
+	var startupLock *os.File
+	var err error
+	if os.Getenv("AWD_MANAGED_START_FD") == "3" {
+		startupLock, err = inheritedMaintenance(*state, 3)
+	} else {
+		startupLock, err = acquireWriteMaintenance(*state)
+	}
+	if err != nil {
+		log.Fatal("startup maintenance:", err)
+	}
+	defer startupLock.Close()
 	daemonLock, err := lockFile(*state, "server.lock")
 	if err != nil {
 		log.Fatal("another managed service is running:", err)
@@ -660,6 +699,9 @@ func main() {
 	var serverReady atomic.Bool
 	if err := startLocalHealth(*state, &serverReady); err != nil {
 		log.Fatal("cannot launch local readiness check: ", err)
+	}
+	if err := startupLock.Close(); err != nil {
+		log.Fatal(err)
 	}
 	server := &http.Server{Addr: *addr, Handler: a.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 8192}
 	for {

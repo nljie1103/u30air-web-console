@@ -1,7 +1,6 @@
 package main
 
 import (
-	"archive/zip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,9 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 )
@@ -150,20 +147,6 @@ func copyAPK(dst io.Writer, src io.Reader, total int64, progress func(int64, int
 	return nil
 }
 
-func validateAPK(path string) error {
-	z, err := zip.OpenReader(path)
-	if err != nil {
-		return errors.New("文件不是有效 APK")
-	}
-	defer z.Close()
-	for _, f := range z.File {
-		if f.Name == "AndroidManifest.xml" && f.UncompressedSize64 > 0 {
-			return nil
-		}
-	}
-	return errors.New("仅支持包含 AndroidManifest.xml 的单文件 APK")
-}
-
 func (a *app) apkEnabled() bool {
 	b, err := os.ReadFile(filepath.Join(a.state, "apk-install.enabled"))
 	return err == nil && string(b) == "1"
@@ -189,8 +172,17 @@ func (a *app) apkRoutes(mux *http.ServeMux) {
 			fail(w, 400, "请选择启用或关闭")
 			return
 		}
+		lock, err := acquireWriteMaintenance(a.state)
+		if err != nil {
+			fail(w, 409, "设备正在维护")
+			return
+		}
+		defer lock.Close()
+		if !a.authed(r) {
+			fail(w, 403, "forbidden")
+			return
+		}
 		path := filepath.Join(a.state, "apk-install.enabled")
-		var err error
 		if *in.Enabled {
 			err = os.WriteFile(path, []byte("1"), 0600)
 		} else {
@@ -230,12 +222,16 @@ func (a *app) apkRoutes(mux *http.ServeMux) {
 		a.updating = true
 		a.updater.Unlock()
 		defer func() { a.updater.Lock(); a.updating = false; a.updater.Unlock() }()
-		lock, err := acquireMaintenance(a.state)
+		lock, err := acquireWriteMaintenance(a.state)
 		if err != nil {
 			fail(w, 409, "服务正在维护")
 			return
 		}
 		defer lock.Close()
+		if !a.authed(r) || !a.apkEnabled() {
+			fail(w, 403, "forbidden")
+			return
+		}
 		rc := http.NewResponseController(w)
 		_ = rc.SetReadDeadline(time.Now().Add(5 * time.Minute))
 		_ = rc.SetWriteDeadline(time.Now().Add(7 * time.Minute))
@@ -310,12 +306,5 @@ func (a *app) installAPK(ctx context.Context, w http.ResponseWriter, r *http.Req
 	}
 	// Package manager verifies the manifest, signature, ABI and update rules.
 	a.apk.progress("Android 正在安装", 0, 0)
-	installCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	out, err := exec.CommandContext(installCtx, "pm", "install", "-r", f.Name()).CombinedOutput()
-	result := strings.TrimSpace(string(out))
-	if err != nil || result != "Success" {
-		return fmt.Errorf("Android 安装失败：%s", result)
-	}
-	return nil
+	return installPackageFile(ctx, f.Name())
 }

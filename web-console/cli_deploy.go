@@ -27,6 +27,12 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	}
 	defer os.Remove(dst + ".part")
 	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Chmod(mode)
+	}
+	if err == nil {
+		err = out.Sync()
+	}
 	closeErr := out.Close()
 	if err != nil {
 		return err
@@ -34,10 +40,15 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err = os.Chmod(dst+".part", mode); err != nil {
+	if err = os.Rename(dst+".part", dst); err != nil {
 		return err
 	}
-	return os.Rename(dst+".part", dst)
+	dir, err := os.Open(filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 func runningEndpoint(id serviceIdentity) (string, error) {
@@ -58,13 +69,28 @@ func runningEndpoint(id serviceIdentity) (string, error) {
 	return args[2], nil
 }
 
-func launchManaged(state, addr string) (*exec.Cmd, error) {
+func launchManaged(state, addr string, lock *os.File) (*exec.Cmd, error) {
+	// No stale readiness port may survive the preceding service instance.
+	if err := os.Remove(filepath.Join(state, "health.port")); err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
 	out, err := os.OpenFile(filepath.Join(state, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return nil, err
 	}
 	defer out.Close()
 	cmd := exec.Command(filepath.Join(state, "current"), "-listen", addr, "-state-dir", state)
+	rel, err := os.Readlink(filepath.Join(state, "current"))
+	if err != nil || !releasePathRE.MatchString(rel) {
+		return nil, errors.New("invalid launch target")
+	}
+	if modernService(releaseVersion(rel)) {
+		if lock == nil {
+			return nil, errors.New("missing startup maintenance lock")
+		}
+		cmd.ExtraFiles = []*os.File{lock}
+		cmd.Env = append(os.Environ(), "AWD_MANAGED_START_FD=3")
+	}
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -74,159 +100,12 @@ func launchManaged(state, addr string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
-func cliDeploy(state, addr, ver string) error {
-	if !releaseTagRe.MatchString("v"+ver) || ver != version {
-		return errors.New("invalid candidate version")
-	}
-	lock, err := acquireMaintenance(state)
-	if err != nil {
-		return errors.New("service is busy")
-	}
-	defer lock.Close()
-	marker := filepath.Join(state, "deployment-recovery")
-	if _, err = os.Stat(marker); !os.IsNotExist(err) {
-		return errors.New("unresolved deployment recovery; preserve backups")
-	}
-	targetRel := filepath.Join("releases", ver, "desktopd")
-	target := filepath.Join(state, targetRel)
-	previous, err := os.Readlink(filepath.Join(state, "current"))
-	if err != nil && !os.IsNotExist(err) {
+func symlinkSwap(state, target string) error {
+	curr := filepath.Join(state, "current")
+	next := curr + ".new"
+	_ = os.Remove(next)
+	if err := os.Symlink(target, next); err != nil {
 		return err
 	}
-	if previous != "" && !releasePathRE.MatchString(previous) {
-		return errors.New("invalid old version pointer")
-	}
-	// Never interrupt a service whose persisted authentication is unreadable.
-	if _, e := os.Stat(filepath.Join(state, "auth.json")); e == nil {
-		if _, e = loadAuthConfig(state, ""); e != nil {
-			return fmt.Errorf("authentication configuration unreadable: %w", e)
-		}
-	} else if !os.IsNotExist(e) {
-		return e
-	} else if previous != "" {
-		password, e := os.ReadFile(filepath.Join(state, "password.txt"))
-		if e != nil || strings.TrimSuffix(string(password), "\n") == "" {
-			return errors.New("legacy authentication configuration unreadable")
-		}
-	}
-	if previous == targetRel {
-		return errors.New("same version already installed")
-	}
-	oldID, err := readServiceIdentity(state)
-	oldAddr := ""
-	if err == nil {
-		if previous == "" || oldID.Exe != filepath.Join(state, previous) {
-			return errors.New("old service identity mismatch")
-		}
-		oldAddr, err = runningEndpoint(oldID)
-		if err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	scripts := []string{"start.sh", "stop.sh"}
-	for _, name := range scripts {
-		if _, err = os.Stat(filepath.Join(state, name+".next")); err != nil {
-			return err
-		}
-		if _, err = os.Stat(filepath.Join(state, name+".rollback")); !os.IsNotExist(err) {
-			return errors.New("unresolved script backup")
-		}
-	}
-	if previous != "" {
-		for _, name := range scripts {
-			if err = copyFile(filepath.Join(state, name), filepath.Join(state, name+".rollback"), 0700); err != nil {
-				return err
-			}
-		}
-	}
-	if err = os.WriteFile(marker, []byte(previous+"\n"+oldAddr+"\n"), 0600); err != nil {
-		return err
-	}
-	finished := false
-	defer func() {
-		if finished {
-			for _, name := range scripts {
-				_ = os.Remove(filepath.Join(state, name+".rollback"))
-			}
-			_ = os.Remove(marker)
-		}
-	}()
-	var child *exec.Cmd
-	runErr := func() error {
-		if oldAddr != "" {
-			if e := stopIdentity(oldID); e != nil {
-				return e
-			}
-		}
-		for _, name := range []string{"server.pid", "server.identity"} {
-			_ = os.Remove(filepath.Join(state, name))
-		}
-		if e := os.Rename(target+".next", target); e != nil {
-			return e
-		}
-		for _, name := range scripts {
-			if e := os.Rename(filepath.Join(state, name+".next"), filepath.Join(state, name)); e != nil {
-				return e
-			}
-		}
-		if e := symlinkSwap(state, targetRel); e != nil {
-			return e
-		}
-		child, err = launchManaged(state, addr)
-		if err != nil {
-			return err
-		}
-		if !waitHealth(addr, ver, 20) {
-			return errors.New("new service health check failed")
-		}
-		return child.Process.Release()
-	}()
-	if runErr == nil {
-		finished = true
-		fmt.Println("Deployment health check passed: " + addr)
-		return nil
-	}
-	// A child process handle identifies exactly the process we launched; never
-	// signal an arbitrary pidfile after a failed start.
-	if child != nil {
-		_ = child.Process.Kill()
-		_ = child.Wait()
-	}
-	if oldAddr != "" {
-		// If stop failed while the old instance was still alive, leave its
-		// identity and original files untouched; restoration is manual.
-		if current, e := processIdentity(oldID.PID); (e == nil && current == oldID) || (e != nil && !os.IsNotExist(e)) {
-			return fmt.Errorf("old service still running; recovery files retained: %w", runErr)
-		}
-	}
-	for _, name := range []string{"server.pid", "server.identity"} {
-		_ = os.Remove(filepath.Join(state, name))
-	}
-	if previous == "" {
-		_ = os.Remove(filepath.Join(state, "current"))
-		finished = true
-		return runErr
-	}
-	for _, name := range scripts {
-		if e := copyFile(filepath.Join(state, name+".rollback"), filepath.Join(state, name), 0700); e != nil {
-			return fmt.Errorf("restore failed; backups retained: %w", e)
-		}
-	}
-	if e := symlinkSwap(state, previous); e != nil {
-		return e
-	}
-	if oldAddr != "" {
-		restored, e := launchManaged(state, oldAddr)
-		if e != nil {
-			return e
-		}
-		_ = restored.Process.Release()
-		if !waitHealth(oldAddr, strings.Split(previous, "/")[1], 20) {
-			return errors.New("old service recovery not healthy; backups retained")
-		}
-	}
-	finished = true
-	return fmt.Errorf("new deployment failed; previous version restored: %w", runErr)
+	return os.Rename(next, curr)
 }

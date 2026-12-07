@@ -215,7 +215,20 @@ python -m pip install pyinstaller==6.22.3
 python -m unittest discover -s installer/tests -p "test_manager_*.py"
 New-Item -ItemType Directory -Force installer/host/build/frontend
 Copy-Item installer/frontend/dist/* installer/host/build/frontend -Recurse -Force
-python -m PyInstaller --onefile --console --name worker --distpath installer/host/build installer/worker.py
+# 先编译随 Windows 客户端发布的 Android ARM64 维护组件。
+New-Item -ItemType Directory -Force installer/build | Out-Null
+$env:GOOS = "linux"
+$env:GOARCH = "arm64"
+$env:CGO_ENABLED = "0"
+Push-Location web-console
+try {
+    go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go
+    if ($LASTEXITCODE -ne 0) { throw "Android maintenance helper build failed" }
+} finally {
+    Pop-Location
+    Remove-Item Env:GOOS,Env:GOARCH -ErrorAction SilentlyContinue
+}
+python -m PyInstaller --add-data "installer/build/awd-maintenance:." --onefile --console --name worker --distpath installer/host/build installer/worker.py
 Set-Location installer/host
 go run ./resources
 $env:CGO_ENABLED = "0"
@@ -232,16 +245,19 @@ go build -trimpath -tags desktop,production -ldflags "-s -w -H windowsgui" -o An
 ```bash
 cd web-console
 go test ./...
+VERSION=$(jq -r .version version.json)
 # Go-only build (static APK icon fallback)
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o desktopd .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o desktopd .
 # Official build: compile the tiny DEX helper with Android SDK first.
 ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar" D8="$ANDROID_HOME/build-tools/35.0.0/d8" bash native-icons/build.sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags nativeicons -trimpath -o desktopd .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags nativeicons -trimpath -ldflags "-s -w -X main.version=$VERSION" -o desktopd .
 ```
 
 </details>
 
-正式版本由 GitHub Actions 构建，并执行前端交互、WebView2 窗口、ADB、Go 并发及版本一致性测试。查看 [构建记录](https://github.com/nljie1103/u30air-web-console/actions) 与 [更新记录](https://github.com/nljie1103/u30air-web-console/releases)。
+正式版本由 GitHub Actions 构建，并执行前端交互、WebView2 窗口、ADB、Go 并发及版本一致性测试。
+
+维护事务采用设备端独立暂存目录及排他锁。遇到设备连接中断或恢复标记时，请勿重复安装或手动删除备份。旧版本客户端不具备新版互斥协议，升级期间请停止使用旧客户端。查看 [构建记录](https://github.com/nljie1103/u30air-web-console/actions) 与 [更新记录](https://github.com/nljie1103/u30air-web-console/releases)。
 
 ---
 

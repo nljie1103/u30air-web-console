@@ -42,13 +42,29 @@ if [[ "$CURRENT" == "releases/$VER/desktopd" ]]; then
   echo "Same version is already installed; use the Windows Manager for a safe reinstall."
   exit 1
 fi
-adb -s "$SERIAL" shell mkdir -p "$BASE/releases/$VER"
-# Upload to temporary paths; never overwrite an executable during transfer.
-adb -s "$SERIAL" push desktopd "$BASE/releases/$VER/desktopd.next"
-adb -s "$SERIAL" push installer/start.sh "$BASE/start.sh.next"
-adb -s "$SERIAL" push installer/stop.sh "$BASE/stop.sh.next"
-adb -s "$SERIAL" shell chmod 700 "$BASE/releases/$VER/desktopd.next" "$BASE/start.sh.next" "$BASE/stop.sh.next"
-# The candidate performs a single transaction on-device and verifies readiness.
-adb -s "$SERIAL" shell "$BASE/releases/$VER/desktopd.next" -deploy-version "$VER" -listen "$IP:$PORT" -state-dir "$BASE"
+STAGE="$(adb -s "$SERIAL" shell mktemp -d /data/local/tmp/.awd-job-XXXXXXXXXXXX | tr -d '\r')"
+[[ "$STAGE" =~ ^/data/local/tmp/[.]awd-job-[A-Za-z0-9]{8,64}$ ]] || { echo "Invalid private job directory"; exit 1; }
+LOCAL_REQUEST="$(mktemp)"
+SUBMITTED=0
+cleanup() {
+  rm -f "$LOCAL_REQUEST"
+  if [[ "$SUBMITTED" == 0 ]] || adb -s "$SERIAL" shell test -f "$STAGE/result.json"; then
+    adb -s "$SERIAL" shell rm -rf "$STAGE" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+printf '{"operation":"deploy","version":"%s","address":"%s:%s"}\n' "$VER" "$IP" "$PORT" > "$LOCAL_REQUEST"
+adb -s "$SERIAL" push desktopd "$STAGE/desktopd"
+adb -s "$SERIAL" push installer/start.sh "$STAGE/start.sh"
+adb -s "$SERIAL" push installer/stop.sh "$STAGE/stop.sh"
+adb -s "$SERIAL" push "$LOCAL_REQUEST" "$STAGE/request.json"
+adb -s "$SERIAL" shell chmod 700 "$STAGE/desktopd"
+adb -s "$SERIAL" shell chmod 600 "$STAGE/request.json"
+SUBMITTED=1
+adb -s "$SERIAL" shell "$STAGE/desktopd" -submit-job "$STAGE" -state-dir "$BASE"
+if ! adb -s "$SERIAL" shell "$STAGE/desktopd" -wait-job "$STAGE" -state-dir "$BASE"; then
+  echo "Deployment failed or result unknown. If not completed, inspect $STAGE/result.json; do not repeat blindly." >&2
+  exit 1
+fi
 echo "Web console: http://$IP:$PORT"
 echo "Existing login settings preserved. For a first installation, read password.txt using authorized ADB."

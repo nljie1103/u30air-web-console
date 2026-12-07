@@ -77,3 +77,19 @@ class TestADBInstaller(unittest.TestCase):
             exe.touch()
             with patch.object(sys,"frozen",True,create=True), patch.dict(os.environ,{"AWD_MANAGER_DIR":root,"PATH":""}):
                 self.assertEqual(adb_client.locate_adb(),exe)
+
+    def test_discover_complete_upgraded_distribution_and_reuse(self):
+        import adb_client
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"LOCALAPPDATA":root,"PATH":""}):
+            base=Path(root)/"AndroidWebDesktop"
+            old=base/"platform-tools"; old.mkdir(parents=True)
+            for name in adb_client.ADB_DISTRIBUTION:
+                (old/name).write_bytes(b"MZ"+b"old"*200)
+            with patch.object(deployment,"urlopen",side_effect=lambda *a,**k: MockHTTPResponse(tool_archive())):
+                latest=deployment.official_adb_download()
+                self.assertNotEqual(latest,old/"adb.exe")
+                self.assertEqual(deployment.official_adb_download(),latest)
+            incomplete=base/("platform-tools-"+"f"*32); incomplete.mkdir()
+            (incomplete/"adb.exe").write_bytes(b"MZ")
+            self.assertEqual(adb_client.locate_adb(),latest)
+            self.assertEqual((old/"adb.exe").read_bytes(),b"MZ"+b"old"*200)
