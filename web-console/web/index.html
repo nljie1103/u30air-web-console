@@ -70,7 +70,7 @@
    <section class="panel" data-panel="status"><div class="panel-head"><h2>设备信息</h2></div><div class="info-line"><span>Android</span><b id="androidVersion">—</b></div><div class="info-line"><span>架构</span><b id="architecture">—</b></div><div class="info-line"><span>访问地址</span><b id="hostName">—</b></div></section>
    <section class="panel" id="udpPanel" data-panel="network">
     <div class="panel-head"><h2>客户端 UDP 限制</h2><span id="udpMode" class="small-muted">默认无规则</span></div>
-    <p>按 MAC 限制局域网转发 UDP（IPv4/IPv6），不会直接限制本机 DNS/DHCP。可能影响外部 DNS、游戏和视频，不能保证完全阻止 WebRTC 泄露。须开启网页登录密码。</p>
+    <p>按 MAC 限制局域网转发 UDP（IPv4/IPv6），不会直接限制本机 DNS/DHCP。可能影响外部 DNS、游戏和视频，不能保证完全阻止 WebRTC 泄露。网页密码按控制台现有设置执行。</p>
     <button id="udpRefresh" class="light" type="button">检测防火墙及客户端</button>
     <p id="udpHint" aria-live="polite"></p><p id="udpOffload"></p>
     <div id="udpFields" hidden>

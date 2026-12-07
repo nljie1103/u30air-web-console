@@ -1226,7 +1226,8 @@ watch(showSystem, () => {
                 <p v-if="udpError" class="field-help network-warn">{{ udpError }}</p>
                 <template v-if="udpState">
                   <p class="field-help">{{ udpState.reason }}</p><p class="field-help">{{ udpState.offload }}</p>
-                  <button v-if="udpState.root_available && !udpState.root_enabled && !udpState.supported" class="btn btn-outline full-button" :disabled="!!loading" @click="udpChange('root-enable')">授权已有 Root</button>
+                  <button v-if="!udpState.root_enabled && !udpState.supported" class="btn btn-outline full-button" :disabled="!!loading" @click="udpChange('root-enable')">授权已有 Root</button>
+                  <p v-if="!udpState.root_enabled && !udpState.supported && !udpState.root_available" class="field-help">当前未检测到 su。如果设备已 Root，可尝试授权；如仍失败，请检查 Magisk 的 ADB Shell 超级用户权限。</p>
                   <button v-if="udpState.root_enabled" class="btn btn-outline full-button" :disabled="!!loading" @click="udpChange('root-disable')">关闭 Root 管理并清除规则</button>
                   <template v-if="udpState.supported">
                     <div class="field-label">已发现邻居（不等于完整在线列表）</div>

@@ -50,13 +50,13 @@ try {
   await page.addInitScript(() => {
     window.__calls = [];
     window.__bootState={enabled:false,prepared:false,restored:false};
-    window.__udpState={supported:false,installed:false,root_available:true,root_enabled:false,reason:'Permission denied',offload:'流量待验证',interface:'br0',targets:[],peers:[{ip:'192.168.0.2',mac:'02:11:22:33:44:55',interface:'br0'}],counts:{}};
+    window.__udpState={supported:false,installed:false,root_available:false,root_enabled:false,reason:'Permission denied',offload:'流量待验证',interface:'br0',targets:[],peers:[{ip:'192.168.0.2',mac:'02:11:22:33:44:55',interface:'br0'}],counts:{}};
     window.__devices = [{serial:"U30-AIR-TEST",state:"device"},{serial:"192.168.0.8:5555",state:"offline"}];
     const capture = (name, response) => async (...args) => {
       window.__calls.push({name,args});return response;
     };
     const mockBackend = {
-      environment: capture('environment',{version:'3.0.4',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
+      environment: capture('environment',{version:'3.0.5',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
       list_devices: async () => {window.__calls.push({name:'list_devices',args:[]});return window.__devices},
       device_info: async serial => { const data = await capture('device_info',{
         brand:'ZTE',model:'U30 Air',manufacturer:'ZTE',android:'13',
@@ -78,8 +78,8 @@ try {
       choose_apk:capture('choose_apk','C:/Downloads/test.apk'),
       install_application:capture('install_application','Success'),
       get_logs:capture('get_logs',[]), clear_logs:capture('clear_logs',true),
-      install_latest:capture('install_latest',{url:'http://192.168.0.1:8765',version:'3.0.4',password:'',auth_kept:false}),
-      check_release:capture('check_release',{version:'3.0.4',notes:'视觉恢复验证'}),
+      install_latest:capture('install_latest',{url:'http://192.168.0.1:8765',version:'3.0.5',password:'',auth_kept:false}),
+      check_release:capture('check_release',{version:'3.0.5',notes:'视觉恢复验证'}),
       install_official_adb:capture('install_official_adb','C:\\Android\\adb.exe'),
     };
     // Exercise the production RPC adapter instead of replacing its API.
@@ -95,7 +95,7 @@ try {
   assert.equal(await page.locator('button.nav-item').count(),6);
   const sidebarColor = await page.locator('.sidebar').evaluate(el=>getComputedStyle(el).backgroundColor);
   assert.equal(sidebarColor,'rgb(255, 255, 255)');
-  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.4'),true);
+  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.5'),true);
   console.log('PASS restored original shadcn-style sidebar and four dashboard cards');
 
   await page.locator('.sidebar-toggle').click();

@@ -301,60 +301,7 @@ func (a *app) handler() http.Handler {
 			fail(w, 405, "method not allowed")
 		}
 	})
-	mux.HandleFunc("/api/udp/config", func(w http.ResponseWriter, r *http.Request) {
-		if !a.authed(r) {
-			fail(w, 401, "login required")
-			return
-		}
-		if !a.authEnabled() {
-			fail(w, 403, "请先开启网页密码验证，再管理防火墙")
-			return
-		}
-		if r.Method != "GET" && r.Method != "POST" {
-			fail(w, 405, "method not allowed")
-			return
-		}
-		if r.Method == "POST" && !a.validMutation(r) {
-			fail(w, 403, "forbidden")
-			return
-		}
-		lock, e := acquireWriteMaintenance(a.state)
-		if e != nil {
-			fail(w, 409, "设备正在维护")
-			return
-		}
-		defer lock.Close()
-		if !a.authed(r) || !a.authEnabled() {
-			fail(w, 403, "forbidden")
-			return
-		}
-		var status udpStatus
-		if r.Method == "GET" {
-			status, e = getUDPStatus(a.state, a.addr, udpRunnerFor(a.state))
-		} else {
-			r.Body = http.MaxBytesReader(w, r.Body, 2048)
-			var req udpRequest
-			dec := json.NewDecoder(r.Body)
-			dec.DisallowUnknownFields()
-			if dec.Decode(&req) != nil {
-				fail(w, 400, "无效 UDP 设置")
-				return
-			}
-			// The web API cannot opt into or revoke Root authorization.
-			switch req.Action {
-			case "add", "remove", "clear", "apply":
-			default:
-				fail(w, 400, "未知 UDP 操作")
-				return
-			}
-			status, e = changeUDP(a.state, a.addr, req, udpRunnerFor(a.state))
-		}
-		if e != nil {
-			fail(w, 400, e.Error())
-			return
-		}
-		respond(w, 200, status)
-	})
+	mux.HandleFunc("/api/udp/config", a.udpConfigHandler(udpRunnerFor))
 	mux.HandleFunc("/api/boot/config", func(w http.ResponseWriter, r *http.Request) {
 		if !a.authed(r) {
 			fail(w, 401, "login required")
@@ -881,5 +828,58 @@ func main() {
 		}()
 		log.Printf("Android Web Desktop %s listening %s", version, *addr)
 		log.Fatal(server.Serve(listener))
+	}
+}
+
+func (a *app) udpConfigHandler(runnerFor func(string) udpRunner) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !a.authed(r) {
+			fail(w, 401, "login required")
+			return
+		}
+		if r.Method != "GET" && r.Method != "POST" {
+			fail(w, 405, "method not allowed")
+			return
+		}
+		if r.Method == "POST" && !a.validMutation(r) {
+			fail(w, 403, "forbidden")
+			return
+		}
+		lock, e := acquireWriteMaintenance(a.state)
+		if e != nil {
+			fail(w, 409, "设备正在维护")
+			return
+		}
+		defer lock.Close()
+		if !a.authed(r) {
+			fail(w, 403, "forbidden")
+			return
+		}
+		var status udpStatus
+		if r.Method == "GET" {
+			status, e = getUDPStatus(a.state, a.addr, runnerFor(a.state))
+		} else {
+			r.Body = http.MaxBytesReader(w, r.Body, 2048)
+			var req udpRequest
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			if dec.Decode(&req) != nil {
+				fail(w, 400, "无效 UDP 设置")
+				return
+			}
+			// The web API cannot opt into or revoke Root authorization.
+			switch req.Action {
+			case "add", "remove", "clear", "apply":
+			default:
+				fail(w, 400, "未知 UDP 操作")
+				return
+			}
+			status, e = changeUDP(a.state, a.addr, req, runnerFor(a.state))
+		}
+		if e != nil {
+			fail(w, 400, e.Error())
+			return
+		}
+		respond(w, 200, status)
 	}
 }

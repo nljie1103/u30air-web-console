@@ -25,6 +25,7 @@ if(login){
  let activeView='desktop';
  document.querySelectorAll('.view-nav button').forEach(button=>button.addEventListener('click',()=>{
   const view=button.dataset.view;if(!['desktop','apps','network','status','settings'].includes(view))return;
+  closeAppMenu();
   activeView=view;byId('workspace').className='workspace view-'+view;
   document.querySelectorAll('.view-nav button').forEach(b=>{if(b===button)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   if(view==='desktop')void capture();
@@ -39,6 +40,24 @@ if(login){
  const appDetails=new Map();
  let detailsGeneration=0, renderQueued=false, appListGeneration=0, appsTruncated=false, appsError="";
  let appMenuPackage='',appPress=null,appRenderDeferred=false,suppressLaunchPackage='';
+ function setAppMenu(pkg){
+  appMenuPackage=pkg;
+  for(const row of byId('appList').querySelectorAll('.app-row')){
+   const open=row.dataset.package===pkg;
+   row.querySelector('.app-menu').hidden=!open;
+   row.querySelector('.app-more').setAttribute('aria-expanded',String(open));
+  }
+ }
+ function closeAppMenu(){setAppMenu('')}
+ document.addEventListener('pointerdown',event=>{
+  if(appMenuPackage&&!event.target.closest('.app-more,.app-menu'))closeAppMenu();
+ },true);
+ document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&appMenuPackage){
+   const button=Array.from(byId('appList').querySelectorAll('.app-row')).find(row=>row.dataset.package===appMenuPackage)?.querySelector('.app-more');
+   closeAppMenu();button?.focus();event.preventDefault();
+  }
+ });
  function endAppPress(){
   if(appPress){clearTimeout(appPress.timer);appPress=null}
   if(appRenderDeferred){appRenderDeferred=false;scheduleAppsRender()}
@@ -136,7 +155,7 @@ if(login){
  function renderUDP(s){
   udpState=s;
   byId('udpMode').textContent=s.targets.length?(s.installed?'规则一致 · 待流量验证':'规则不一致'):'未配置限制';
-  byId('udpHint').textContent=s.reason+(s.root_available&&!s.root_enabled&&!s.supported?'；可在 Windows 管理器授权已有 Root。':'');
+  byId('udpHint').textContent=s.reason+(!s.root_enabled&&!s.supported?'；如设备已 Root，可在 Windows 管理器尝试授权已有 Root。':'');
   byId('udpOffload').textContent=s.offload;
   byId('udpFields').hidden=!s.supported;
   byId('udpActions').hidden=false;
@@ -329,6 +348,7 @@ if(login){
    const label=appDetails.get(pkg)?.label||pkg;
    return pkg.toLowerCase().includes(match)||label.toLowerCase().includes(match);
   });
+  if(appsError||!visible.includes(appMenuPackage))appMenuPackage='';
   byId('appCount').textContent=appsError?'读取失败':apps.length+' 个'+(appsTruncated?'（仅前 300 个）':'');
   if(appsError){const el=document.createElement('div');el.className='muted';el.textContent=appsError;container.append(el);return;}
   if(!visible.length){
@@ -358,24 +378,24 @@ if(login){
     copy.append(sub);
    }
    b.append(icon,copy);
-   const row=document.createElement('div');row.className='app-row';
-   const more=document.createElement('button');more.type='button';more.className='app-more';more.textContent='⋯';more.setAttribute('aria-label','管理 '+label);
+   const row=document.createElement('div');row.className='app-row';row.dataset.package=pkg;
+   const more=document.createElement('button');more.type='button';more.className='app-more';more.textContent='⋯';more.setAttribute('aria-label','管理 '+label);more.setAttribute('aria-expanded',String(appMenuPackage===pkg));
    const menu=document.createElement('div');menu.className='app-menu';menu.hidden=appMenuPackage!==pkg;
    const remove=document.createElement('button');remove.type='button';remove.className='light';remove.textContent='卸载 '+label;
    remove.addEventListener('click',async()=>{
-    appMenuPackage='';menu.hidden=true;
+    closeAppMenu();
     if(!confirm('确认卸载 '+label+'（'+pkg+'）？可能删除应用数据。'))return;
     if(await control('uninstall',{package:pkg,confirm:pkg})){toast('应用已卸载：'+label);await loadApps(true)}
    });
    menu.append(remove);
-   const openMenu=()=>{appMenuPackage=pkg;for(const el of container.querySelectorAll('.app-menu'))el.hidden=true;menu.hidden=false};
+   const openMenu=()=>setAppMenu(pkg);
    b.addEventListener('pointerdown',e=>{
     if(e.button!==0)return;
     endAppPress();suppressLaunchPackage='';
     appPress={x:e.clientX,y:e.clientY,timer:setTimeout(()=>{suppressLaunchPackage=pkg;openMenu()},550)};
    });
    b.addEventListener('contextmenu',e=>{e.preventDefault();endAppPress();suppressLaunchPackage=pkg;openMenu()});
-   more.addEventListener('click',openMenu);
+   more.addEventListener('click',()=>setAppMenu(appMenuPackage===pkg?'':pkg));
    b.addEventListener('click',async()=>{
     if(suppressLaunchPackage===pkg){suppressLaunchPackage='';return}
     if(await control('launch',{package:pkg}))toast('已发送启动命令：'+label);
@@ -421,8 +441,8 @@ if(login){
    appsError='应用列表不可用：'+err.message;renderApps();
   }
  }
- byId('searchApps').addEventListener('input',renderApps);
- byId('refreshApps').addEventListener('click',()=>void loadApps(true));
+ byId('searchApps').addEventListener('input',()=>{closeAppMenu();renderApps()});
+ byId('refreshApps').addEventListener('click',()=>{closeAppMenu();void loadApps(true)});
  async function probeVnc(){
   const button=byId('probeVnc'),link=byId('vncLink'),status=byId('vncStatus');
   button.disabled=true;

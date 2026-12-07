@@ -262,12 +262,20 @@ func TestUDPPolicyHTTPAuthorizationAndLock(t *testing.T) {
 	}
 	lock.Close()
 	a.auth.disabled = true
-	if w := request("GET", "", "", "", false); w.Code != 403 {
+	if w := request("GET", "", "", "", false); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	// Password-free mode still requires same-origin mutation and a valid operation.
+	if w := request("POST", `{"action":"clear"}`, "", "http://evil.invalid", true); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
-	if w := request("POST", `{"action":"clear"}`, "", "http://"+a.addr, true); w.Code != 403 {
+	if w := request("POST", `{"action":"clear"}`, "", "", false); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
+	if w := request("POST", `{"action":"root-enable"}`, "", "http://"+a.addr, true); w.Code != 400 {
+		t.Fatal(w.Code, w.Body)
+	}
+
 	if _, e = os.Stat(filepath.Join(state, udpFile)); !os.IsNotExist(e) {
 		t.Fatal(e)
 	}
@@ -324,5 +332,38 @@ func TestUDPPolicyIsolatedKernel(t *testing.T) {
 			t.Fatal(e)
 		}
 		t.Logf("%s: actual kernel insertion/readback/removal passed", family)
+	}
+}
+
+func TestUDPPasswordFreeRealHandler(t *testing.T) {
+	state, addr := t.TempDir(), testUDPAddress(t)
+	a := &app{addr: addr, state: state, secret: randomBytes(32)}
+	a.auth.disabled = true
+	f := newFakeUDP()
+	handler := a.udpConfigHandler(func(string) udpRunner { return f.run })
+	request := func(method, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://"+addr+"/api/udp/config", strings.NewReader(body))
+		if method == "POST" {
+			r.Header.Set("Origin", "http://"+addr)
+			r.Header.Set("X-Desktop-Action", "1")
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	if w := request("GET", ""); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := request("POST", `{"action":"add","mac":"02:11:22:33:44:55"}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := request("GET", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "02:11:22:33:44:55") {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := request("POST", `{"action":"clear"}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	if f.mutations != 4 {
+		t.Fatal(f.mutations)
 	}
 }

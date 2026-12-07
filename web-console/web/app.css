@@ -73,3 +73,12 @@ img.brand-mark{object-fit:contain;background:transparent;box-shadow:none;border:
 .workspace:not(.view-desktop) .sidebar .panel{margin-bottom:0}
 @media(max-width:1000px){.page-shell{display:block}.view-nav{z-index:4;top:0;flex-direction:row;overflow:auto;margin-bottom:12px;padding:6px}.view-nav button{flex:1;text-align:center;padding:10px 9px}.workspace.view-desktop{grid-template-columns:1fr}.workspace.view-desktop .sidebar{display:none}}
 @media(max-width:600px){.workspace:not(.view-desktop) .sidebar{grid-template-columns:1fr}.view-nav button{font-size:12px;padding:10px 8px}.screen-frame{min-height:240px}.screen-frame img{max-height:65vh}}
+
+/* UDP controls use the same visual language and visibility as other panels. */
+#udpFields[hidden],#udpActions[hidden]{display:none}
+#udpPanel button.light{background:#f7f8fa;border:1px solid var(--line);border-radius:8px;padding:9px 12px;color:#333d4b;font-size:12px}
+#udpPanel button.light:hover:not(:disabled){background:#eceff3}
+#udpFields:not([hidden]){display:grid;gap:9px;margin:12px 0}
+#udpPeer{width:100%;padding:10px 11px;border:1px solid var(--line);border-radius:8px;background:#fafbfc;color:#333d4b;font:inherit}
+#udpHint{overflow-wrap:anywhere}
+#udpActions{flex-wrap:wrap;margin-top:12px}

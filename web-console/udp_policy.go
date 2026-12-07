@@ -121,7 +121,7 @@ func androidUDPCommand(name string, args ...string) (string, error) {
 // No generic root RPC is exposed. Every root invocation is a fixed firewall
 // binary with a bounded argv; the platform su implementation controls consent.
 func udpSU() string {
-	for _, p := range []string{"/system/bin/su", "/system/xbin/su", "/sbin/su"} {
+	for _, p := range []string{"/system/bin/su", "/system/xbin/su", "/sbin/su", "/debug_ramdisk/su", "/system_ext/bin/su", "/vendor/bin/su"} {
 		if i, e := os.Stat(p); e == nil && i.Mode().IsRegular() && i.Mode().Perm()&0111 != 0 {
 			return p
 		}
@@ -137,7 +137,7 @@ func rootUDPCommand(name string, args ...string) (string, error) {
 	}
 	su := udpSU()
 	if su == "" {
-		return "", errors.New("没有可用的已有 su 授权工具")
+		return "", errors.New("当前 ADB Shell 未发现可用的 su；如已安装 Magisk，请检查设备是否实际 Root、ADB Shell 是否获得超级用户权限及 su 是否可见")
 	}
 	for _, arg := range args {
 		if !udpArgRE.MatchString(arg) {

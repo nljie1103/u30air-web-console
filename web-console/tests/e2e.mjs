@@ -60,7 +60,7 @@ const server = createServer(async (req, res) => {
   }
   if (path.pathname === '/assets/app.js') return respond(200, readFileSync(join(root, 'app.js')), 'text/javascript');
   if (path.pathname === '/') return respond(200, readFileSync(join(root, 'index.html')), 'text/html');
-  if (path.pathname === '/api/status') return respond(200, { version: '3.0.4', manufacturer: 'ZTE', model: 'U30 Air', android: '13', abi: 'arm64-v8a' });
+  if (path.pathname === '/api/status') return respond(200, { version: '3.0.5', manufacturer: 'ZTE', model: 'U30 Air', android: '13', abi: 'arm64-v8a' });
   if (path.pathname === '/api/metrics') return respond(200, {
     cpuPercent: 28.5, cpuCores: 8,
     memoryTotal: 4294967296, memoryUsed: 2147483648,
@@ -217,6 +217,7 @@ try {
   assert(calls.some(c=>c.action==='boot-config'&&c.enabled===false));
   console.log('PASS web boot toggle, setup gating and honest pending status');
   await view('network');
+  assert(!(await page.locator('#udpActions').isVisible()));
   await page.locator('#udpRefresh').click();
   await page.locator('#udpHint').getByText('Permission denied').waitFor();
   assert(!(await page.locator('#udpFields').isVisible()));
@@ -249,6 +250,39 @@ try {
 
   await view('apps');
   await page.locator('#searchApps').fill('v2rayNG');
+  // A second click must toggle the same menu closed. Escape, outside
+  // click, navigation and another app must also close the previous menu.
+  const more=page.getByRole('button',{name:'管理 v2rayNG',exact:true});
+  const remove=page.getByRole('button',{name:'卸载 v2rayNG',exact:true});
+  const commandsBefore=calls.length;
+  await more.click();
+  await remove.waitFor();
+  assert.equal(await more.getAttribute('aria-expanded'),'true');
+  await more.click();
+  await remove.waitFor({state:'hidden'});
+  assert.equal(await more.getAttribute('aria-expanded'),'false');
+  await more.click();
+  await remove.waitFor();
+  await page.keyboard.press('Escape');
+  await remove.waitFor({state:'hidden'});
+  assert.equal(await more.getAttribute('aria-expanded'),'false');
+  await more.click();
+  await page.locator('#searchApps').click();
+  await remove.waitFor({state:'hidden'});
+  await page.locator('#searchApps').fill('');
+  await more.click();
+  await page.getByRole('button',{name:'管理 Magisk',exact:true}).click();
+  await remove.waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'卸载 Magisk',exact:true}).waitFor();
+  await view('settings');await view('apps');
+  await page.getByRole('button',{name:'卸载 Magisk',exact:true}).waitFor({state:'hidden'});
+  assert(!calls.slice(commandsBefore).some(c=>['launch','uninstall'].includes(c.action)));
+  await page.setViewportSize({width:390,height:844});
+  await more.click();await remove.waitFor();
+  await more.click();await remove.waitFor({state:'hidden'});
+  await page.setViewportSize({width:1300,height:900});
+  await page.locator('#searchApps').fill('v2rayNG');
+  console.log('PASS app menu toggling, outside click, Escape, navigation and mobile');
   // Long-press must reveal actions without launching the app.
   const launchCount=calls.filter(c=>c.action==='launch').length;
   const app=page.locator('.app-item');
