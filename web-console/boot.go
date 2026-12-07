@@ -20,23 +20,27 @@ const bootPackage = "org.jiuliu.awd.boot"
 var bundledBootAPK []byte
 
 type bootConfig struct {
+	Method        string `json:"method,omitempty"`
 	Enabled       bool   `json:"enabled"`
 	Address       string `json:"address"`
 	Pending       bool   `json:"pending,omitempty"`
 	EnabledBootID string `json:"enabled_boot_id,omitempty"`
 }
 type bootStatus struct {
-	Pending    bool   `json:"pending"`
-	Installed  bool   `json:"installed"`
-	Enabled    bool   `json:"enabled"`
-	Prepared   bool   `json:"prepared"`
-	Address    string `json:"address,omitempty"`
-	Restored   bool   `json:"restored"`
-	LastResult string `json:"last_result,omitempty"`
+	Method         string `json:"method"`
+	RootCleanup    bool   `json:"root_cleanup"`
+	RootConfigured bool   `json:"root_configured"`
+	Pending        bool   `json:"pending"`
+	Installed      bool   `json:"installed"`
+	Enabled        bool   `json:"enabled"`
+	Prepared       bool   `json:"prepared"`
+	Address        string `json:"address,omitempty"`
+	Restored       bool   `json:"restored"`
+	LastResult     string `json:"last_result,omitempty"`
 }
 
 func readBootConfig(state string) (bootConfig, error) {
-	var cfg bootConfig
+	cfg := bootConfig{Method: "adb"}
 	b, err := os.ReadFile(filepath.Join(state, "boot.json"))
 	if os.IsNotExist(err) {
 		return cfg, nil
@@ -46,6 +50,12 @@ func readBootConfig(state string) (bootConfig, error) {
 	}
 	if err = json.Unmarshal(b, &cfg); err != nil {
 		return cfg, err
+	}
+	if cfg.Method == "" {
+		cfg.Method = "adb"
+	}
+	if cfg.Method != "adb" && cfg.Method != "magisk" {
+		return cfg, errors.New("invalid boot method")
 	}
 	if cfg.Enabled && cfg.Address == "" {
 		return cfg, errors.New("invalid boot configuration")
@@ -111,7 +121,11 @@ func getBootStatus(state string) (bootStatus, error) {
 	if err != nil {
 		return bootStatus{}, err
 	}
-	status := bootStatus{Enabled: c.Enabled, Pending: c.Pending, Installed: bootPackagePath() != "", Prepared: bootPrepared(state), Address: c.Address}
+	rootConfigured := magiskBootConfigured(state)
+	status := bootStatus{Method: c.Method, RootConfigured: rootConfigured, RootCleanup: magiskBootTracked(state), Enabled: c.Enabled, Pending: c.Pending, Installed: bootPackagePath() != "", Prepared: bootPrepared(state), Address: c.Address}
+	if c.Method == "magisk" {
+		status.Prepared = rootConfigured
+	}
 	if c.Enabled {
 		b, e := os.ReadFile(filepath.Join(state, "boot-result.json"))
 		var result bootResult
@@ -132,7 +146,7 @@ func setBootConfig(state string, enabled bool) (bootStatus, error) {
 		return bootStatus{}, err
 	}
 	if enabled {
-		if !bootPrepared(state) {
+		if (c.Method == "magisk" && !magiskBootConfigured(state)) || (c.Method != "magisk" && !bootPrepared(state)) {
 			return bootStatus{}, errors.New("请先安装并在 Android 设备上授权开机辅助组件")
 		}
 		previous, id, addr, e := currentInstallation(state)
@@ -192,15 +206,21 @@ func ensureBootCompanion(state string) error {
 // Record a device-owner enable request before opening the companion. The
 // actual authorized local connection fulfills the pending request.
 func requestBootEnable(state string) (bootStatus, error) {
-	if bootPrepared(state) {
+	return requestBootEnableWithProbe(state, false)
+}
+func requestBootEnableWithProbe(state string, force bool) (bootStatus, error) {
+	c, e := readBootConfig(state)
+	if e != nil {
+		return bootStatus{}, e
+	}
+	if c.Method == "magisk" {
 		return setBootConfig(state, true)
 	}
 	if e := ensureBootCompanion(state); e != nil {
 		return bootStatus{}, e
 	}
-	c, e := readBootConfig(state)
-	if e != nil {
-		return bootStatus{}, e
+	if bootPrepared(state) && !force {
+		return setBootConfig(state, true)
 	}
 	previous := c
 	c.Pending = true
@@ -217,6 +237,87 @@ func requestBootEnable(state string) (bootStatus, error) {
 		return bootStatus{}, fmt.Errorf("无法打开开机辅助组件：%s (%v)", out, e)
 	}
 	return getBootStatus(state)
+}
+
+// First Magisk enrollment is an explicit local manager action. The web
+// can select an already enrolled method but cannot grant new root access.
+func requestBootMethod(state, method string) (bootStatus, error) {
+	if method == "" {
+		return requestBootEnable(state)
+	}
+	if method != "adb" && method != "magisk" {
+		return bootStatus{}, errors.New("未知自启方式")
+	}
+	old, e := readBootConfig(state)
+	if e != nil {
+		return bootStatus{}, e
+	}
+	if method == "magisk" && !magiskBootConfigured(state) {
+		return bootStatus{}, errors.New("请先在 Windows 管理器授权并配置 Magisk 自启")
+	}
+	if old.Method == method {
+		return requestBootEnable(state)
+	}
+	next := old
+	next.Method = method
+	next.Enabled = false
+	next.Pending = false
+	if e = writeBootConfig(state, next); e != nil {
+		return bootStatus{}, e
+	}
+	status, e := requestBootEnable(state)
+	if e != nil {
+		if restore := writeBootConfig(state, old); restore != nil {
+			return status, fmt.Errorf("%v; restore: %v", e, restore)
+		}
+	}
+	return status, e
+}
+
+// Update an installed companion after the daemon has passed readiness.
+// The main service remains usable even if the optional update fails.
+func refreshBootCompanionAfterReady(state string) error {
+	cfg, e := readBootConfig(state)
+	if e != nil {
+		return e
+	}
+	path := bootPackagePath()
+	if cfg.Method != "adb" || path == "" {
+		return nil
+	}
+	data, e := os.ReadFile(strings.TrimPrefix(path, "package:"))
+	if e != nil {
+		return e
+	}
+	if bytes.Equal(data, bundledBootAPK) {
+		return nil
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		lock, e := acquireWriteMaintenance(state)
+		if e != nil {
+			time.Sleep(time.Second)
+			continue
+		}
+		defer lock.Close()
+		_, id, _, e := currentInstallation(state)
+		if e != nil || id.PID != os.Getpid() {
+			return errors.New("自启辅助组件更新时服务实例已变化")
+		}
+		cfg, e = readBootConfig(state)
+		if e != nil {
+			return e
+		}
+		if cfg.Method != "adb" {
+			return nil
+		}
+		if cfg.Enabled || cfg.Pending {
+			_, e = requestBootEnable(state)
+			return e
+		}
+		return ensureBootCompanion(state)
+	}
+	return errors.New("设备维护未结束，自启辅助组件未更新")
 }
 
 // Called only inside an already-locked deployment transaction. A failed
@@ -237,10 +338,26 @@ func runBootAction(state, action string) (any, error) {
 	if action == "status" {
 		return getBootStatus(state)
 	}
+	if action == "magisk-probe" {
+		if e := verifyMagiskShellIdentity(); e != nil {
+			return nil, e
+		}
+		previous, id, addr, e := currentInstallation(state)
+		if e != nil || id.PID == 0 || !waitManagedHealth(state, addr, releaseVersion(previous), id.PID, 1) {
+			return nil, errors.New("降权 Shell 无法核实当前服务")
+		}
+		return map[string]string{"result": "shell-ok"}, nil
+	}
 	if _, err := os.Stat(filepath.Join(state, "current")); err != nil {
 		return nil, err
 	}
 	lock, err := acquireWriteMaintenance(state)
+	if action == "probe" {
+		for i := 0; err != nil && i < 50; i++ {
+			time.Sleep(200 * time.Millisecond)
+			lock, err = acquireWriteMaintenance(state)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -248,6 +365,16 @@ func runBootAction(state, action string) (any, error) {
 	switch action {
 	case "enable":
 		return requestBootEnable(state)
+	case "recheck":
+		return requestBootEnableWithProbe(state, true)
+	case "magisk-enable":
+		return enableMagiskBoot(state)
+	case "magisk-remove":
+		return removeMagiskBoot(state)
+	case "adb-enable":
+		return requestBootMethod(state, "adb")
+	case "magisk-use":
+		return requestBootMethod(state, "magisk")
 	case "disable":
 		return setBootConfig(state, false)
 	case "probe":
@@ -264,17 +391,25 @@ func runBootAction(state, action string) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		if cfg.Pending {
+		if cfg.Pending && cfg.Method == "adb" {
 			return setBootConfig(state, true)
 		}
 		return getBootStatus(state)
-	case "run":
+	case "run", "magisk-run":
 		cfg, e := readBootConfig(state)
 		if e != nil {
 			return nil, e
 		}
-		if !cfg.Enabled {
+		if !cfg.Enabled || (action == "magisk-run") != (cfg.Method == "magisk") {
 			return map[string]string{"result": "disabled"}, nil
+		}
+		if action == "magisk-run" {
+			if e := verifyMagiskShellIdentity(); e != nil {
+				return nil, e
+			}
+		}
+		if action == "magisk-run" && !magiskBootConfigured(state) {
+			return nil, errors.New("Magisk 自启未配置")
 		}
 		if e = validateAssignedEndpoint(cfg.Address); e != nil {
 			return nil, e

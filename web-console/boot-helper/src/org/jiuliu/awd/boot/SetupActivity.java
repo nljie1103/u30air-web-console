@@ -1,10 +1,7 @@
 package org.jiuliu.awd.boot;
 
-import android.Manifest;
 import android.app.Activity;
-import android.os.Build;
 import android.os.Bundle;
-import android.content.pm.PackageManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -24,22 +21,21 @@ public final class SetupActivity extends Activity {
         status=new TextView(this);status.setText(getSharedPreferences("boot",0).getString("last","尚未完成连接检测"));layout.addView(status);
         Button button=new Button(this);button.setText("授权并检测本机连接");layout.addView(button,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
         button.setOnClickListener(v->{
-            if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
-                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},21);
             button.setEnabled(false);status.setText("正在连接本机 ADB；如有系统授权提示，请自行确认。");
             new Thread(()->{
-                String message;
+                String message;boolean success=false;
                 try {
                     JSONObject result=LocalAdb.execute(true);
                     if(!result.optBoolean("prepared"))throw new IllegalStateException("设备未确认辅助组件");
-                    getSharedPreferences("boot",0).edit().putBoolean("prepared",true).apply();
-                    message="本机连接检测通过。请返回 Windows 或网页开启自启。";
+                    if(!getSharedPreferences("boot",0).edit().putBoolean("prepared",true).commit())throw new IllegalStateException("无法保存辅助组件状态");
+                    success=true;message=result.optBoolean("enabled")?"设备开机自启已开启":"本机连接检测通过";
                 }catch(Exception e) {message="连接未通过："+e.getMessage();}
-                final String text=message;
+                final String text=message;final boolean done=success;
                 getSharedPreferences("boot",0).edit().putString("last",text).apply();
-                runOnUiThread(()->{if(!isDestroyed()){status.setText(text);button.setEnabled(true);}});
+                runOnUiThread(()->{if(!isDestroyed()){status.setText(text);button.setEnabled(true);if(done)finish();}});
             },"awd-setup").start();
         });
         setContentView(layout);
+        button.post(()->{if(!isFinishing()&&!isDestroyed())button.performClick();});
     }
 }

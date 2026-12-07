@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -375,6 +376,9 @@ func deployTransaction(state, stage string, req deploymentRequest, lock *os.File
 		if !releaseTagRe.MatchString("v" + req.Version) {
 			return errors.New("invalid candidate version")
 		}
+		if magiskBootTracked(state) && !bootMagiskVersionSupported(req.Version) {
+			return errors.New("请先在 Windows 管理器移除 Magisk 自启，再降级至旧版")
+		}
 		if !udpVersionSupported(req.Version) {
 			if _, e := os.Stat(filepath.Join(state, udpFile)); e == nil {
 				return errors.New("请先清除 UDP 规则再降级至不支持该功能的版本")
@@ -533,6 +537,11 @@ func uninstallTransaction(state string) error {
 	if previous == "" {
 		return errors.New("no managed installation to uninstall")
 	}
+	if magiskBootTracked(state) {
+		if _, e := removeMagiskBoot(state); e != nil {
+			return fmt.Errorf("无法移除 Magisk 自启脚本，已取消卸载：%w", e)
+		}
+	}
 	if err = cleanupUDPOnUninstall(state); err != nil {
 		return fmt.Errorf("无法安全清除本项目 UDP 规则，已取消卸载：%w", err)
 	}
@@ -680,7 +689,13 @@ func validateAPK(path string) error {
 func installPackageFile(ctx context.Context, path string) error {
 	installCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(installCtx, "pm", "install", "-r", path).CombinedOutput()
+	cmd := exec.CommandContext(installCtx, "pm", "install", "-r", path)
+	// Android's pm wrapper can leave a cmd child alive with inherited pipes.
+	// Keep the timeout effective even if that child stalls.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.CombinedOutput()
 	result := strings.TrimSpace(string(out))
 	if err != nil || result != "Success" {
 		return fmt.Errorf("Android 安装失败：%s (%v)", result, err)

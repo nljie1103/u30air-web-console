@@ -84,8 +84,10 @@
    </section>
    <section class="panel" id="bootPanel" data-panel="settings">
     <div class="panel-head"><h2>设备开机自启</h2><span id="bootMode" class="small-muted">正在读取</span></div>
-    <p>开启时自动准备辅助组件，首次在 Android 桌面完成本机连接检测后自动生效。关闭不会停止当前服务。</p>
+    <p>普通自启自动检测本机 ADB，仅在系统要求时确认授权；已有 Magisk 配置可直接使用。关闭不会停止当前服务。</p>
     <label class="auth-toggle"><input type="checkbox" id="bootToggle" disabled> 启用设备开机自启</label>
+    <div id="bootMethods" hidden><button id="bootADB" type="button" class="light">普通自启</button><button id="bootMagisk" type="button" class="light">Magisk 自启</button></div>
+    <p id="bootMethod" class="small-muted"></p>
     <p id="bootHint" aria-live="polite">正在检查辅助组件…</p>
     <button id="bootRefresh" class="light" type="button">刷新自启状态</button>
    </section>

@@ -325,7 +325,10 @@ func (a *app) handler() http.Handler {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1024)
-		var data struct{ Enabled *bool }
+		var data struct {
+			Enabled *bool
+			Method  string
+		}
 		if json.NewDecoder(r.Body).Decode(&data) != nil || data.Enabled == nil {
 			fail(w, 400, "自启设置格式错误")
 			return
@@ -342,7 +345,7 @@ func (a *app) handler() http.Handler {
 		}
 		var status bootStatus
 		if *data.Enabled {
-			status, err = requestBootEnable(a.state)
+			status, err = requestBootMethod(a.state, data.Method)
 		} else {
 			status, err = setBootConfig(a.state, false)
 		}
@@ -548,7 +551,7 @@ func (a *app) handler() http.Handler {
 			}
 			if in.Package == bootPackage {
 				cfg, e := readBootConfig(a.state)
-				if e != nil || cfg.Enabled || cfg.Pending {
+				if e != nil || cfg.Method != "magisk" && (cfg.Enabled || cfg.Pending) {
 					fail(w, 409, "请先关闭设备开机自启")
 					return
 				}
@@ -821,6 +824,11 @@ func main() {
 			continue
 		}
 		serverReady.Store(true)
+		go func() {
+			if err := refreshBootCompanionAfterReady(*state); err != nil {
+				log.Printf("自启辅助组件更新未完成：%v", err)
+			}
+		}()
 		go func() {
 			if err := restoreUDPAfterReady(*state, *addr); err != nil {
 				log.Printf("UDP 规则恢复未完成：%v", err)

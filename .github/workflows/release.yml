@@ -109,7 +109,7 @@ jobs:
           $env:GOARCH = "arm64"
           Push-Location web-console
           try {
-            go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go boot.go udp_policy.go
+            go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go boot.go boot_magisk.go udp_policy.go
             if ($LASTEXITCODE -ne 0) { throw "Android maintenance helper build failed" }
           } finally {
             Pop-Location

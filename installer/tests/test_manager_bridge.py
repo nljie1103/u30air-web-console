@@ -22,7 +22,7 @@ class TestDesktopBridge(unittest.TestCase):
 
     def test_version_and_config(self):
         env = self.bridge.environment()
-        self.assertEqual(env["version"], "3.0.5")
+        self.assertEqual(env["version"], "3.0.6")
         self.assertIn("adb_found", env)
         self.assertTrue(Path(self.bridge.settings_file).parent.is_dir())
 
@@ -94,6 +94,12 @@ class TestDesktopBridge(unittest.TestCase):
             device.shell.return_value='{"enabled":false,"prepared":true}'
             self.assertFalse(self.bridge.configure_boot("B",False)["enabled"])
             device.shell.assert_called_with("B",DATA_DIR+"/current","-boot-action","disable",timeout=60)
+            self.bridge.configure_boot("B",True,"magisk")
+            device.shell.assert_called_with("B",DATA_DIR+"/current","-boot-action","magisk-enable",timeout=100)
+            self.bridge.configure_boot("B",False,"magisk-remove")
+            device.shell.assert_called_with("B",DATA_DIR+"/current","-boot-action","magisk-remove",timeout=100)
+            with self.assertRaises(ValueError):
+                self.bridge.configure_boot("B",True,"arbitrary-command")
             device.shell.return_value='{"enabled":"true","prepared":false}'
             with self.assertRaises(ValueError):
                 self.bridge.read_boot("A")

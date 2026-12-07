@@ -128,3 +128,58 @@ func TestDisableCancelsPendingBootRequest(t *testing.T) {
 		t.Fatal(cfg, err)
 	}
 }
+
+func TestBootMethodLegacyAndUnenrolledMagisk(t *testing.T) {
+	state := t.TempDir()
+	if err := os.WriteFile(filepath.Join(state, "boot.json"), []byte(`{"enabled":false,"address":""}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, e := readBootConfig(state)
+	if e != nil || c.Method != "adb" {
+		t.Fatal(c, e)
+	}
+	original, _ := os.ReadFile(filepath.Join(state, "boot.json"))
+	if _, e = requestBootMethod(state, "magisk"); e == nil {
+		t.Fatal("web can enroll root hook")
+	}
+	if _, e = requestBootMethod(state, "anything"); e == nil {
+		t.Fatal("unknown mode accepted")
+	}
+	after, _ := os.ReadFile(filepath.Join(state, "boot.json"))
+	if string(original) != string(after) {
+		t.Fatal("failed enrollment modified state")
+	}
+	if e = os.WriteFile(filepath.Join(state, "boot.json"), []byte(`{"method":"unknown"}`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = readBootConfig(state); e == nil {
+		t.Fatal("invalid method accepted")
+	}
+}
+func TestBootWrongMethodDoesNotLaunch(t *testing.T) {
+	state := t.TempDir()
+	if e := os.Symlink("releases/3.0.6/desktopd", filepath.Join(state, "current")); e != nil {
+		t.Fatal(e)
+	}
+	// A dangling current is rejected before execution, so use an inert file.
+	if e := os.Remove(filepath.Join(state, "current")); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(state, "current"), []byte("not executable"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	for _, method := range []string{"adb", "magisk"} {
+		cfg := bootConfig{Method: method, Enabled: true, Address: "192.168.0.1:8765"}
+		if e := writeBootConfig(state, cfg); e != nil {
+			t.Fatal(e)
+		}
+		action := "run"
+		if method == "adb" {
+			action = "magisk-run"
+		}
+		got, e := runBootAction(state, action)
+		if e != nil || got.(map[string]string)["result"] != "disabled" {
+			t.Fatal(got, e)
+		}
+	}
+}

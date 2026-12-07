@@ -335,7 +335,7 @@ class DesktopBridge:
 
     def _boot_action(self, serial: str, action: str) -> dict:
         from adb_client import DATA_DIR
-        result = json.loads(self._ready(serial).shell(serial, DATA_DIR + "/current", "-boot-action", action, timeout=60))
+        result = json.loads(self._ready(serial).shell(serial, DATA_DIR + "/current", "-boot-action", action, timeout=100 if action.startswith("magisk-") else 60))
         if not isinstance(result, dict) or type(result.get("enabled")) is not bool or type(result.get("prepared")) is not bool:
             raise ValueError("设备自启状态无效")
         return result
@@ -343,16 +343,26 @@ class DesktopBridge:
     def read_boot(self, serial: str) -> dict:
         return self._boot_action(serial, "status")
 
-    def configure_boot(self, serial: str, enabled: bool) -> dict:
+    def configure_boot(self, serial: str, enabled: bool, method: str = "") -> dict:
         if type(enabled) is not bool:
             raise ValueError("自启配置格式错误")
+        if method not in {"", "adb", "magisk", "magisk-remove"}:
+            raise ValueError("未知自启方式")
+        if method == "magisk-remove":
+            if enabled:
+                raise ValueError("无效移除操作")
+            action = "magisk-remove"
+        elif enabled and method:
+            action = "magisk-enable" if method == "magisk" else "adb-enable"
+        else:
+            action = "enable" if enabled else "disable"
         return self._execute("设置设备开机自启 · " + serial,
-                             lambda: self._boot_action(serial, "enable" if enabled else "disable"))
+                             lambda: self._boot_action(serial, action))
 
     def setup_boot_helper(self, serial: str) -> str:
         def setup():
-            status = self._boot_action(serial, "enable")
-            return "已开启设备开机自启" if status["enabled"] else "请在 Android 桌面完成一次本机连接检测，自启将自动开启"
+            status = self._boot_action(serial, "recheck")
+            return "已开启设备开机自启" if status["enabled"] else "正在自动检测本机连接；如系统要求，请确认 ADB 授权"
         return self._execute("准备设备开机自启 · " + serial, setup)
 
     def read_auth(self, serial: str) -> dict:
@@ -381,7 +391,7 @@ class DesktopBridge:
         def operation():
             if package == "org.jiuliu.awd.boot":
                 status = self.read_boot(serial)
-                if status["enabled"] or status.get("pending"):
+                if status.get("method") != "magisk" and (status["enabled"] or status.get("pending")):
                     raise ValueError("请先关闭设备开机自启")
             return self._ready(serial).remove_user_app(serial, package)
         return self._execute("卸载普通应用 · " + package, operation)

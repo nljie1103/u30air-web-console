@@ -56,7 +56,7 @@ try {
       window.__calls.push({name,args});return response;
     };
     const mockBackend = {
-      environment: capture('environment',{version:'3.0.5',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
+      environment: capture('environment',{version:'3.0.6',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
       list_devices: async () => {window.__calls.push({name:'list_devices',args:[]});return window.__devices},
       device_info: async serial => { const data = await capture('device_info',{
         brand:'ZTE',model:'U30 Air',manufacturer:'ZTE',android:'13',
@@ -68,7 +68,7 @@ try {
       read_udp:async serial=>{window.__calls.push({name:'read_udp',args:[serial]});return structuredClone(window.__udpState)},
       configure_udp:async(serial,action,mac,note)=>{window.__calls.push({name:'configure_udp',args:[serial,action,mac,note]});const s=window.__udpState;if(action==='root-enable'){s.root_enabled=true;s.supported=true;s.installed=true;s.reason='MAC 匹配检查通过'}if(action==='add'){s.targets.push({mac,note,interface:'br0'});s.installed=true}if(action==='remove'||action==='clear')s.targets=s.targets.filter(t=>action!=='clear'&&t.mac!==mac);return structuredClone(s)},
       read_boot:async serial=>{window.__calls.push({name:'read_boot',args:[serial]});return {...window.__bootState}},
-      configure_boot:async(serial,enabled)=>{window.__calls.push({name:'configure_boot',args:[serial,enabled]});window.__bootState.pending=enabled&&!window.__bootState.prepared;window.__bootState.enabled=enabled&&window.__bootState.prepared;return {...window.__bootState}},
+      configure_boot:async(serial,enabled,method='')=>{window.__calls.push({name:'configure_boot',args:[serial,enabled,method]});const s=window.__bootState;if(method==='magisk'){s.method='magisk';s.root_configured=true;s.prepared=true;}if(method==='magisk-remove'){s.method='adb';s.root_configured=false;s.prepared=false;}if(method==='adb'){s.method='adb';}s.pending=enabled&&!s.prepared;s.enabled=enabled&&s.prepared;return {...s}},
       setup_boot_helper:capture('setup_boot_helper','请完成本机授权'),
       read_auth:capture('read_auth',{enabled:true,configured:true}),
       configure_auth:capture('configure_auth',{enabled:false,message:'saved'}),
@@ -78,8 +78,8 @@ try {
       choose_apk:capture('choose_apk','C:/Downloads/test.apk'),
       install_application:capture('install_application','Success'),
       get_logs:capture('get_logs',[]), clear_logs:capture('clear_logs',true),
-      install_latest:capture('install_latest',{url:'http://192.168.0.1:8765',version:'3.0.5',password:'',auth_kept:false}),
-      check_release:capture('check_release',{version:'3.0.5',notes:'视觉恢复验证'}),
+      install_latest:capture('install_latest',{url:'http://192.168.0.1:8765',version:'3.0.6',password:'',auth_kept:false}),
+      check_release:capture('check_release',{version:'3.0.6',notes:'视觉恢复验证'}),
       install_official_adb:capture('install_official_adb','C:\\Android\\adb.exe'),
     };
     // Exercise the production RPC adapter instead of replacing its API.
@@ -95,7 +95,7 @@ try {
   assert.equal(await page.locator('button.nav-item').count(),6);
   const sidebarColor = await page.locator('.sidebar').evaluate(el=>getComputedStyle(el).backgroundColor);
   assert.equal(sidebarColor,'rgb(255, 255, 255)');
-  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.5'),true);
+  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.6'),true);
   console.log('PASS restored original shadcn-style sidebar and four dashboard cards');
 
   await page.locator('.sidebar-toggle').click();
@@ -129,7 +129,7 @@ try {
   await bootToggle.click();
   await page.getByRole('dialog',{name:'启用设备开机自启'}).getByRole('button',{name:'确认设置'}).click();
   await page.waitForFunction(()=>window.__calls.some(c=>c.name==='configure_boot'&&c.args[0]==='U30-AIR-TEST'&&c.args[1]===true));
-  await page.getByText('等待在 Android 桌面完成一次本机连接检测；成功后自动开启。',{exact:true}).waitFor();
+  await page.getByText('正在自动检测本机 ADB；如系统要求，请确认授权。',{exact:true}).waitFor();
   await page.evaluate(()=>{window.__bootState.prepared=true;window.__bootState.enabled=true;window.__bootState.pending=false});
   await page.getByRole('button',{name:'刷新自启状态'}).click();
   await page.getByText('辅助组件已连接；实际自启效果需重启验证。',{exact:true}).waitFor();
@@ -139,6 +139,15 @@ try {
   await page.waitForFunction(()=>window.__calls.some(c=>c.name==='configure_boot'&&c.args[1]===false));
   await page.waitForFunction(()=>!Array.from(document.querySelectorAll('label')).find(e=>e.textContent.includes('启用设备开机自启')).querySelector('input').checked);
   console.log('PASS desktop boot setup gate and selected-device toggle');
+  await page.getByRole('button',{name:'启用 Magisk 自启',exact:true}).click();
+  await page.getByRole('dialog',{name:'启用 Magisk 自启'}).getByRole('button',{name:'确认设置'}).click();
+  await page.getByText('当前方式：Magisk（无需辅助 APK 或本机 ADB）',{exact:true}).waitFor();
+  assert(await page.evaluate(()=>window.__calls.some(c=>c.name==='configure_boot'&&c.args[0]==='U30-AIR-TEST'&&c.args[2]==='magisk')));
+  await page.getByRole('button',{name:'移除 Magisk 自启脚本'}).click();
+  await page.getByRole('dialog',{name:'移除 Magisk 自启脚本'}).getByRole('button',{name:'确认设置'}).click();
+  await page.getByText('当前方式：普通 APK 自启',{exact:true}).waitFor();
+  console.log('PASS explicit Magisk enrollment and removal RPC');
+
   await page.getByRole('button',{name:'网络隐私',exact:true}).click();
   await page.getByRole('button',{name:'检测防火墙及客户端'}).click();
   await page.getByText('Permission denied',{exact:true}).waitFor();
@@ -237,7 +246,7 @@ try {
   await firstBoot.check();
   await page.getByRole('button',{name:'从 GitHub 安装最新版'}).click();
   await page.getByRole('dialog',{name:'部署网页桌面'}).getByRole('button',{name:'确认部署'}).click();
-  await page.getByRole('dialog',{name:'安装完成'}).getByText('请打开网页桌面，在辅助组件中完成一次本机连接检测。检测成功后自动开启自启。',{exact:true}).waitFor();
+  await page.getByRole('dialog',{name:'安装完成'}).getByText('正在自动检测本机 ADB；仅在 Android 系统要求时确认授权，成功后自动开启并关闭辅助页面。',{exact:true}).waitFor();
   assert(await page.evaluate(()=>window.__calls.some(c=>c.name==='configure_boot'&&c.args[0]==='NEW-DEVICE'&&c.args[1]===true)));
   console.log('PASS first deployment requests autostart for the original device');
 

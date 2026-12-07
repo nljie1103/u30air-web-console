@@ -199,8 +199,12 @@ if(login){
   bootState=state;
   bootToggle.checked=state.enabled||state.pending;
   bootToggle.disabled=bootBusy;
-  byId('bootMode').textContent=state.pending?'等待首次连接检测':state.enabled?(state.prepared?(state.restored?'本次开机恢复成功':'已设置 · 待重启验证'):'已设置 · 辅助组件不可用'):'已关闭';
-  byId('bootHint').textContent=state.pending?'请在 Android 桌面点击授权并检测本机连接，成功后自动开启。':state.prepared?'已完成辅助组件连接验证；实际开机恢复取决于固件及本机 ADB。':'开启时会自动安装或打开辅助组件，首次需完成本机 ADB 检测。';
+  byId('bootMode').textContent=state.pending?'等待首次连接检测':state.enabled?(state.prepared?(state.restored?'本次开机恢复成功':'已设置 · 待重启验证'):'已设置 · 启动组件未就绪'):'已关闭';
+  byId('bootMethod').textContent='当前方式：'+(state.method==='magisk'?'Magisk（无需辅助 APK 或本机 ADB）':'普通 APK 自启');
+  byId('bootMethods').hidden=!state.root_configured;
+  byId('bootADB').disabled=bootBusy||state.method==='adb';
+  byId('bootMagisk').disabled=bootBusy||state.method==='magisk';
+  byId('bootHint').textContent=state.pending?'正在自动检测本机 ADB；如系统要求，请确认授权。':state.method==='magisk'?'Magisk 配置已记录；实际开机恢复需重启验证。':state.prepared?'已完成辅助组件连接验证；实际开机恢复取决于固件及本机 ADB。':'开启时自动准备辅助组件；Magisk 自启需先在 Windows 管理器配置。';
  }
  async function refreshBoot(){
   if(bootBusy)return;
@@ -208,15 +212,17 @@ if(login){
   try{const state=await api('/api/boot/config');if(gen===bootGeneration&&!bootBusy)renderBoot(state)}
   catch(e){if(gen===bootGeneration&&!bootBusy){bootState=null;bootToggle.disabled=true;byId('bootMode').textContent='读取失败';byId('bootHint').textContent=String(e.message||e)}}
  }
- bootToggle.addEventListener('change',async()=>{
+ async function changeBootMode(enabled,method=''){
   if(!bootState||bootBusy)return;
-  const enabled=bootToggle.checked;
-  if(enabled&&!confirm('确认在设备重启后自动启动网页桌面？需要已授权的本机 ADB。')){renderBoot(bootState);return}
+  if(enabled&&!confirm('确认在设备重启后按所选方式自动启动网页桌面？')){renderBoot(bootState);return}
   bootBusy=true;++bootGeneration;bootToggle.disabled=true;
-  try{const result=await api('/api/boot/config','POST',{enabled});renderBoot(result);if(result.pending)document.querySelector('.view-nav button[data-view=desktop]').click();toast(result.pending?'等待完成本机连接检测':enabled?'已保存自启设置，实际效果需重启验证':'已关闭开机自启')}
+  try{const result=await api('/api/boot/config','POST',{enabled,method});renderBoot(result);if(result.pending)document.querySelector('.view-nav button[data-view=desktop]').click();toast(result.pending?'等待完成本机连接检测':enabled?'已保存自启设置，实际效果需重启验证':'已关闭开机自启')}
   catch(e){toast(e.message)}
   finally{bootBusy=false;await refreshBoot()}
- });
+ }
+ bootToggle.addEventListener('change',()=>void changeBootMode(bootToggle.checked));
+ byId('bootADB').addEventListener('click',()=>void changeBootMode(true,'adb'));
+ byId('bootMagisk').addEventListener('click',()=>void changeBootMode(true,'magisk'));
  byId('bootRefresh').addEventListener('click',()=>void refreshBoot());
  void refreshBoot();setInterval(()=>void refreshBoot(),15000);
  let passwordWasEnabled=false;

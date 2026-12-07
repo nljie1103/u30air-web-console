@@ -146,14 +146,15 @@ Windows 中进入「应用管理 → APK 安装器」。网页端先启用「APK
 
 ### 设备开机自启
 
-默认关闭；启用的是 Android 设备上的网页服务，不是 Windows 客户端。
+默认关闭，控制的是 Android 设备的网页服务，而不是 Windows 客户端。
 
-- 首次部署可勾选「安装后开启设备开机自启」。已有设备可直接从 Windows「部署与更新 → 服务设置」或网页「服务设置」开启；服务自动准备随程序内置的签名辅助 APK。
-- 尚未完成本机连接检测时，开关进入等待状态，Android 会打开辅助组件。在组件中完成一次连接检测；如出现 Android 调试授权提示，由设备所有者亲自确认。检测通过后自动完成本次开启请求，无需再开一次开关。
-- 已验证的同一辅助组件会被复用，更新网页服务不会主动清除授权或自启配置。关闭自启只取消以后启动，不会关闭当前网页服务。重启 Android 后核实实际恢复记录。
+- 首次部署可勾选「安装后开启设备开机自启」，选择普通或 Magisk 方式。已有设备可在 Windows「服务设置」或网页「服务设置」直接开启、关闭。
+- 普通方式自动安装/更新同签名辅助 APK，并自动执行本机 ADB 检测；不主动申请通知权限，成功后关闭辅助页面。只有 Android 真正要求 ADB 授权时才需要确认。保留已有应用数据与密钥；更新服务不会主动清除授权。
+- 可选 Magisk 方式需要设备已有 Root，首次通过 Windows 显式配置。项目只安装自己的 `/data/adb/service.d/jiuliu-awd-boot.sh`，并验证启动身份为 UID/GID 2000、Shell SELinux 域及无额外 Linux capabilities。成功配置后网页也可选择该方式；无需辅助 APK 或本机 ADB。旧 Magisk 不支持严格降权时会拒绝配置。可在 Windows 移除专用脚本。
+- 两端共享设备配置；关闭不停止当前服务。切换 Magisk 后可以卸载普通辅助 APK；恢复普通方式时会自动准备它。降级到不支持 Magisk 自启的版本前须先移除脚本。
 
 > [!IMPORTANT]
-> 无 Root 自启取决于固件、开机广播及重启后既有本机 ADB（127.0.0.1:5555）是否可用。系统通知授权不等于 ADB 授权；项目不会自动开启调试或绕过系统授权。不要将 ADB 暴露到不可信网络。辅助组件被强行停止、清除数据或系统撤销授权后可能需要重新检测。卸载网页服务会删除自启配置；辅助 APK 可以在关闭自启后单独卸载。
+> 普通方式依赖固件开机广播与重启后本机 ADB（127.0.0.1:5555）可用，不自动开启调试、不绕过系统授权。Magisk 方式依赖已有授权及兼容的降权能力，不能仅凭安装 Magisk APK 判断已 Root。实际恢复须在对应真机冷启动验证。两种方式都不是常驻进程守护，也不改变网页认证配置。
 
 
 ### 升级与卸载
@@ -246,7 +247,7 @@ $env:GOARCH = "arm64"
 $env:CGO_ENABLED = "0"
 Push-Location web-console
 try {
-    go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go boot.go udp_policy.go
+    go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go boot.go boot_magisk.go udp_policy.go
     if ($LASTEXITCODE -ne 0) { throw "Android maintenance helper build failed" }
 } finally {
     Pop-Location

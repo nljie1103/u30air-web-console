@@ -79,9 +79,10 @@ const keepExistingAuth = ref(true)
 const installAuthEnabled = ref(false)
 const installPassword = ref('')
 const installBoot = ref(false)
+const installBootMethod = ref<'adb'|'magisk'>('adb')
 const currentAuthEnabled = ref(true)
 const currentAuthKnown = ref(false)
-const bootState = ref<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean;pending?:boolean;installed?:boolean}|null>(null)
+const bootState = ref<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean;pending?:boolean;installed?:boolean;method?:string;root_configured?:boolean;root_cleanup?:boolean}|null>(null)
 type UDPStatus = {supported:boolean;installed:boolean;reason:string;offload:string;root_available:boolean;root_enabled:boolean;interface:string;targets:{mac:string;interface:string;note?:string}[];peers:{ip:string;mac:string;interface:string}[];counts:Record<string,number>}
 const udpState = ref<UDPStatus|null>(null)
 const udpError = ref('')
@@ -366,6 +367,7 @@ function openDialog(data: DialogData) {
 function closeDialog() { modal.value = null; modalInput.value = '' }
 watch(selected, () => {
   installBoot.value = false
+  installBootMethod.value = 'adb'
   installPassword.value = ''
   installAuthEnabled.value = false
   keepExistingAuth.value = true
@@ -474,7 +476,7 @@ async function loadBoot() {
   if (!selected.value || !installed.value || preview) return
   const serial=selected.value, epoch=deviceEpoch, generation=++bootGeneration
   try {
-    const result=await invoke<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean;pending?:boolean;installed?:boolean}>('read_boot',serial)
+    const result=await invoke<{enabled:boolean;prepared:boolean;address?:string;restored?:boolean;pending?:boolean;installed?:boolean;method?:string;root_configured?:boolean;root_cleanup?:boolean}>('read_boot',serial)
     if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) { bootState.value=result; bootError.value='' }
   } catch (cause) {
     if (serial===selected.value && epoch===deviceEpoch && generation===bootGeneration) { bootState.value=null; bootError.value=String(cause instanceof Error ? cause.message : cause) }
@@ -487,22 +489,34 @@ function changeBoot(event: Event) {
   if(!requireDevice() || !bootState.value) return
   const serial=selected.value, epoch=deviceEpoch
   openDialog({serial,title:enabled?'启用设备开机自启':'关闭设备开机自启',
-    description:enabled?'设备重启后将尝试使用已授权的本机 ADB 恢复网页服务。实际效果需重启验证。':'关闭仅影响下次开机，不会停止当前网页服务。',
+    description:enabled?'按当前自启方式恢复网页服务。普通模式自动检测本机 ADB，仅在系统要求时需要确认。实际效果需重启验证。':'关闭仅影响下次开机，不会停止当前网页服务。',
     confirmText:'确认设置',onConfirm:async()=>{
       ++bootGeneration
       await work('保存设备自启设置…',()=>invoke('configure_boot',serial,enabled),async()=>{
         if(selected.value===serial && epoch===deviceEpoch) await loadBoot()
-        showToast(bootState.value?.pending?'等待在 Android 桌面完成一次连接检测':'设备自启设置已保存',bootState.value?.pending?'info':'success')
+        showToast(bootState.value?.pending?'正在自动检测本机 ADB':'设备自启设置已保存',bootState.value?.pending?'info':'success')
       })
     }})
 }
 function prepareBoot() {
   if(!requireDevice() || !installed.value || !bootState.value) return
   const serial=selected.value
-  openDialog({serial,title:'安装开机辅助组件',description:'安装本项目 Android 辅助 APK。随后请在 Android 屏幕上打开组件并完成本机 ADB 授权；不会自动打开系统调试。',
+  openDialog({serial,title:'安装开机辅助组件',description:'自动准备辅助 APK 并执行检测；仅在系统要求时确认 ADB 授权。不会自动打开系统调试。',
     confirmText:'安装辅助组件',onConfirm:async()=>{
       await work('安装开机辅助组件…',()=>invoke<string>('setup_boot_helper',serial),async(result)=>{showToast(result,'info');await loadBoot()})
     }})
+}
+function selectBootMethod(method:'adb'|'magisk'|'magisk-remove') {
+  if(!requireDevice()||!installed.value||!bootState.value)return
+  const serial=selected.value,epoch=deviceEpoch
+  const title=method==='magisk'?'启用 Magisk 自启':method==='adb'?'切换到普通自启':'移除 Magisk 自启脚本'
+  openDialog({serial,title,description:method==='magisk'?'只使用已有 Magisk Root。首次可能需要系统超级用户授权；验证降权后才安装专用开机脚本，网页服务保持普通 Shell 身份。':method==='adb'?'自动准备辅助 APK；如系统要求，请确认本机 ADB 授权。':'删除本项目的 Magisk 开机脚本，不会删除 Magisk 或其他脚本。',confirmText:'确认设置',onConfirm:async()=>{
+    ++bootGeneration
+    await work('正在配置设备自启方式…',()=>invoke<typeof bootState.value>('configure_boot',serial,method!=='magisk-remove',method),result=>{
+      if(selected.value===serial&&epoch===deviceEpoch){bootState.value=result;bootError.value=''}
+      showToast(result?.pending?'正在检测本机连接，必要时确认系统授权':'自启设置已更新','info')
+    })
+  }})
 }
 async function loadAuth() {
   if (!selected.value || preview || !installed.value) return
@@ -554,6 +568,7 @@ async function deploy(mode: 'online' | 'offline') {
   const ip = preferredIp.value
   if (!ip) { showToast('请填写设备实际局域网 IPv4', 'error'); return }
   const bootRequested=installBoot.value
+  const bootMethod=installBootMethod.value
   const options = authOption()
   if (!options) return
   const bootNotice=bootRequested?' 本次部署后将准备设备开机自启。':''
@@ -563,7 +578,7 @@ async function deploy(mode: 'online' | 'offline') {
       description: '将从项目 GitHub Release 下载 ARM64 安装包并验证 SHA256。部署时可能短暂中断现有服务。' + authNotice + bootNotice,
       destructive: options.confirmed && !options.enabled,
       confirmText: '确认部署', onConfirm: async () => {
-        await work('正在下载安装包并部署…', () => invoke<ResultInstall>('install_latest', serial, ip, options.enabled, options.password, options.confirmed), result => onInstalled(result, serial, epoch,bootRequested))
+        await work('正在下载安装包并部署…', () => invoke<ResultInstall>('install_latest', serial, ip, options.enabled, options.password, options.confirmed), result => onInstalled(result, serial, epoch,bootRequested,bootMethod))
       },
     })
   } else {
@@ -573,12 +588,12 @@ async function deploy(mode: 'online' | 'offline') {
     openDialog({ serial, title: '安装本地 ZIP', description: '本地安装包不会进行 GitHub 发布摘要校验，请确认文件来源可信。' + authNotice + bootNotice + '\n' + file,
       destructive: options.confirmed && !options.enabled,
       confirmText: '继续安装', onConfirm: async () => {
-        await work('正在部署本地安装包…', () => invoke<ResultInstall>('install_local', serial, ip, file, options.enabled, options.password, options.confirmed), result => onInstalled(result, serial, epoch,bootRequested))
+        await work('正在部署本地安装包…', () => invoke<ResultInstall>('install_local', serial, ip, file, options.enabled, options.password, options.confirmed), result => onInstalled(result, serial, epoch,bootRequested,bootMethod))
       },
     })
   }
 }
-async function onInstalled(result: ResultInstall, serial: string, epoch: number,bootRequested=false) {
+async function onInstalled(result: ResultInstall, serial: string, epoch: number,bootRequested=false,bootMethod: 'adb'|'magisk'='adb') {
   if (selected.value !== serial || deviceEpoch !== epoch) {
     logLocal('设备 ' + serial + ' 已完成部署 v' + result.version, 'success')
     showToast('设备 ' + serial + ' 已完成部署')
@@ -594,8 +609,8 @@ async function onInstalled(result: ResultInstall, serial: string, epoch: number,
   installBoot.value=false
   if(bootRequested){
     try{
-      const status=await invoke<typeof bootState.value>('configure_boot',serial,true)
-      if(selected.value===serial&&epoch===deviceEpoch){bootState.value=status;deployTab.value='service'; if(pendingInstall.value){pendingInstall.value.bootPending=status?.pending;pendingInstall.value.bootMessage=status?.pending?'请打开网页桌面，在辅助组件中完成一次本机连接检测。检测成功后自动开启自启。':status?.enabled?'已开启设备开机自启，实际恢复需重启验证。':'未能确认自启已开启。'} if(status?.pending){showToast('网页服务已安装；请在 Android 桌面完成一次本机连接检测，自启随后自动开启','info');return}}
+      const status=await invoke<typeof bootState.value>('configure_boot',serial,true,bootMethod)
+      if(selected.value===serial&&epoch===deviceEpoch){bootState.value=status;deployTab.value='service'; if(pendingInstall.value){pendingInstall.value.bootPending=status?.pending;pendingInstall.value.bootMessage=status?.pending?'正在自动检测本机 ADB；仅在 Android 系统要求时确认授权，成功后自动开启并关闭辅助页面。':status?.enabled?'已开启设备开机自启，实际恢复需重启验证。':'未能确认自启已开启。'} if(status?.pending){showToast('网页服务已安装；正在自动检测本机 ADB，必要时确认系统授权','info');return}}
     }catch(cause){if(pendingInstall.value)pendingInstall.value.bootMessage='网页服务已安装；自启准备失败：'+String(cause);showToast('网页服务已安装；自启准备失败：'+String(cause),'error');return}
   }else{void loadBoot()}
   showToast('网页桌面 v' + result.version + ' 已安装')
@@ -1168,7 +1183,11 @@ watch(showSystem, () => {
                 未检测到设备的热点接口，请确认官方管理网关实际属于本设备，必要时手动填写。
               </p>
               <label v-if="installState === 'absent'" class="auth-check"><input v-model="installBoot" type="checkbox" />安装后开启设备开机自启</label>
-              <p v-if="installState === 'absent' && installBoot" class="field-help">自动安装辅助组件；首次仍需在 Android 桌面完成本机 ADB 检测。</p>
+              <div v-if="installState === 'absent' && installBoot" class="status-segments" role="group" aria-label="首次自启方式">
+                <button type="button" :class="{active:installBootMethod==='adb'}" :aria-pressed="installBootMethod==='adb'" @click="installBootMethod='adb'">普通自启</button>
+                <button type="button" :class="{active:installBootMethod==='magisk'}" :aria-pressed="installBootMethod==='magisk'" @click="installBootMethod='magisk'">Magisk 自启</button>
+              </div>
+              <p v-if="installState === 'absent' && installBoot" class="field-help">普通方式自动准备辅助组件；Magisk 方式需要已有 Root。</p>
               <div class="auth-setup">
                 <div class="auth-setup-head"><ShieldAlert :size="17" /><strong>网页登录设置</strong></div>
                 <label v-if="installed" class="auth-check"><input v-model="keepExistingAuth" type="checkbox" />升级时保留原来的网页登录设置</label>
@@ -1214,8 +1233,12 @@ watch(showSystem, () => {
                 <div class="separator"></div>
                 <div class="panel-head"><div><h2>设备开机自启</h2><p>与网页控制台同步</p></div></div>
                 <label class="auth-check"><input type="checkbox" :checked="bootState?.enabled || bootState?.pending || false" :disabled="!bootState || !selectedReady || !!loading" @change="changeBoot" />启用设备开机自启</label>
-                <p class="field-help">{{ !bootState ? (bootError ? '读取自启状态失败：' + bootError : '未能读取自启状态，请升级设备服务或刷新。') : bootState.pending ? '等待在 Android 桌面完成一次本机连接检测；成功后自动开启。' : bootState.prepared ? (bootState.restored ? '本次开机已有恢复成功记录。' : '辅助组件已连接；实际自启效果需重启验证。') : '尚未完成辅助组件授权。' }}</p>
-                <button class="btn btn-outline full-button" :disabled="!bootState || !selectedReady || !!loading" @click="prepareBoot">继续开机自启设置</button>
+                <p class="field-help">{{ !bootState ? (bootError ? '读取自启状态失败：' + bootError : '未能读取自启状态，请升级设备服务或刷新。') : bootState.pending ? '正在自动检测本机 ADB；如系统要求，请确认授权。' : bootState.prepared ? (bootState.restored ? '本次开机已有恢复成功记录。' : bootState.method==='magisk'?'Magisk 配置已记录；实际自启效果需重启验证。':'辅助组件已连接；实际自启效果需重启验证。') : bootState.method==='magisk'?'Magisk 配置不完整，请在 Windows 重新配置或移除。':'尚未完成辅助组件授权。' }}</p>
+                <p v-if="bootState" class="field-help">当前方式：{{bootState.method==='magisk'?'Magisk（无需辅助 APK 或本机 ADB）':'普通 APK 自启'}}</p>
+                <button v-if="bootState?.method!=='magisk'" class="btn btn-outline full-button" :disabled="!bootState || !selectedReady || !!loading" @click="prepareBoot">继续开机自启设置</button>
+                <button v-if="bootState?.method!=='magisk'" class="btn btn-outline full-button" :disabled="!bootState || !selectedReady || !!loading" @click="selectBootMethod('magisk')">启用 Magisk 自启</button>
+                <button v-if="bootState?.method==='magisk'" class="btn btn-outline full-button" :disabled="!selectedReady || !!loading" @click="selectBootMethod('adb')">切换到普通自启</button>
+                <button v-if="bootState?.root_configured || bootState?.root_cleanup" class="btn btn-outline full-button" :disabled="!selectedReady || !!loading" @click="selectBootMethod('magisk-remove')">移除 Magisk 自启脚本</button>
                 <button class="btn btn-outline full-button" :disabled="!selectedReady || !!loading" @click="loadBoot">刷新自启状态</button>
               </div>
               <div v-if="installed" v-show="deployTab==='network'" class="auth-existing">
