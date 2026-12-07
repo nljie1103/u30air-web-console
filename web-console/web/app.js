@@ -35,6 +35,51 @@ if(login){
   const el=byId('toast');el.textContent=message;el.classList.add('show');
   clearTimeout(window._toastTimeout);window._toastTimeout=setTimeout(()=>el.classList.remove('show'),4500);
  };
+ // One modal for every project-owned confirmation. A concurrent request is
+ // rejected rather than replacing the target of an outstanding confirmation.
+ const actionDialog=byId('actionDialog'),dialogForm=byId('actionDialogForm'),
+  dialogInput=byId('actionDialogInput'),dialogConfirm=byId('actionDialogConfirm');
+ let pendingDialog=null;
+ function askAction({title,message,target='',confirmText='确认',danger=false,expected=''}) {
+  if(pendingDialog||actionDialog.open)return Promise.resolve(false);
+  const previous=document.activeElement;
+  byId('actionDialogTitle').textContent=title;
+  byId('actionDialogText').textContent=message;
+  byId('actionDialogTarget').textContent=target;
+  byId('actionDialogTarget').hidden=!target;
+  actionDialog.classList.toggle('destructive',danger);
+  byId('actionDialogInputGroup').hidden=!expected;
+  byId('actionDialogLabel').textContent=expected?'请输入「'+expected+'」确认':'';
+  dialogInput.value='';dialogInput.disabled=!expected;
+  dialogInput.placeholder=expected;
+  dialogConfirm.textContent=confirmText;
+  dialogConfirm.disabled=Boolean(expected);
+  actionDialog.returnValue='cancel';
+  return new Promise(resolve=>{
+   pendingDialog={resolve,expected,previous};
+   actionDialog.showModal();
+   (expected?dialogInput:byId('actionDialogCancel')).focus();
+  });
+ }
+ dialogInput.addEventListener('input',()=>{
+  if(pendingDialog)dialogConfirm.disabled=Boolean(pendingDialog.expected)&&dialogInput.value!==pendingDialog.expected;
+ });
+ dialogForm.addEventListener('submit',event=>{
+  event.preventDefault();
+  if(!pendingDialog||dialogConfirm.disabled)return;
+  if(pendingDialog.expected&&dialogInput.value!==pendingDialog.expected)return;
+  actionDialog.close('confirm');
+ });
+ for(const id of ['actionDialogCancel','actionDialogClose'])byId(id).addEventListener('click',()=>actionDialog.close('cancel'));
+ actionDialog.addEventListener('cancel',event=>{event.preventDefault();actionDialog.close('cancel')});
+ actionDialog.addEventListener('close',()=>{
+  const current=pendingDialog;pendingDialog=null;
+  if(!current)return;
+  const accepted=actionDialog.returnValue==='confirm';
+  dialogInput.value='';dialogConfirm.disabled=true;
+  if(current.previous instanceof HTMLElement&&current.previous.isConnected&&!current.previous.hidden&&!current.previous.disabled)current.previous.focus();
+  current.resolve(accepted);
+ });
  const screen=byId('screen'),empty=byId('emptyState');
  let refreshing=false,frameUrl='',startPoint=null,apps=[],availableVersion='';
  const appDetails=new Map();
@@ -113,16 +158,16 @@ if(login){
  }
  apkToggle.addEventListener('change',async()=>{
   const enabled=apkToggle.checked;
-  if(enabled&&!confirm('仅在可信局域网启用 APK 安装。确认启用？')){apkMode(false);return}
   apkToggle.disabled=true;
+  if(enabled&&!await askAction({title:'启用 APK 安装',message:'仅在可信局域网启用此功能，请确认允许通过网页安装应用。',confirmText:'确认开启'})){apkMode(false);apkToggle.disabled=false;return}
   try{apkMode((await api('/api/apk/config','POST',{enabled})).enabled)}
   catch(e){apkMode(!enabled);toast(e.message)}
   finally{apkToggle.disabled=false}
  });
  async function installAPK(source,file=false){
   if(apkBusy||!apkToggle.checked)return;
-  if(!confirm('确认安装可信来源的 APK？不会自动卸载旧应用。'))return;
   apkBusy=true;apkToggle.disabled=true;
+  if(!await askAction({title:'安装 APK',message:'请确认 APK 来源可信，不会自动卸载旧应用。',target:file?source.name:source,confirmText:'确认安装'})){apkBusy=false;apkToggle.disabled=false;return}
   const buttons=['apkDownload','apkChoose'].map(byId);
   buttons.forEach(b=>b.disabled=true);
   const progress=byId('apkProgress');
@@ -182,8 +227,11 @@ if(login){
  async function changeUDP(action,mac='',note=''){
   if(udpBusy||!udpState)return;
   if(action==='add'&&!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(mac)){toast('请输入有效 MAC 地址');return}
-  if(!confirm(action==='add'?'限制 '+mac+' 的转发 UDP？可能影响正常应用，实际防泄露需验证。':'确认修改本项目 UDP 规则？'))return;
   udpBusy=true;byId('udpRefresh').disabled=true;renderUDP(udpState);
+  const labels={add:'限制客户端 UDP',remove:'解除 UDP 限制',clear:'清除 UDP 规则',apply:'重新应用 UDP 规则'};
+  if(!await askAction({title:labels[action],message:action==='add'?'可能影响正常应用，实际防泄露需验证。':'仅修改本项目管理的 UDP 规则。',target:mac,confirmText:action==='clear'?'确认清除':'确认设置',danger:action==='clear'})){
+   udpBusy=false;byId('udpRefresh').disabled=false;renderUDP(udpState);return
+  }
   try{const s=await api('/api/udp/config','POST',{action,mac,note});udpBusy=false;renderUDP(s);toast('规则操作完成，请验证客户端流量')}
   catch(e){toast(e.message)}
   finally{udpBusy=false;await refreshUDP()}
@@ -213,20 +261,12 @@ if(login){
   try{const state=await api('/api/boot/config');if(gen===bootGeneration&&!bootBusy)renderBoot(state)}
   catch(e){if(gen===bootGeneration&&!bootBusy){bootState=null;bootToggle.disabled=true;byId('bootMode').textContent='读取失败';byId('bootHint').textContent=String(e.message||e)}}
  }
- const bootDialog=byId('bootDialog');
- function confirmBoot(){
-  return new Promise(resolve=>{
-   bootDialog.returnValue='cancel';
-   bootDialog.addEventListener('close',()=>resolve(bootDialog.returnValue==='enable'),{once:true});
-   bootDialog.showModal();
-  });
- }
  async function changeBootMode(enabled){
   if(!bootState||bootBusy)return;
   bootBusy=true;++bootGeneration;bootToggle.disabled=true;
   if(enabled){
    bootToggle.checked=Boolean(bootState.enabled||bootState.pending);
-   if(!await confirmBoot()){bootBusy=false;renderBoot(bootState);return}
+   if(!await askAction({title:'启用设备开机自启',message:'优先检测已有 Root；不可用时自动准备 ADB 辅助组件。系统要求授权时，请在设备桌面确认。',confirmText:'确认开启'})){bootBusy=false;renderBoot(bootState);return}
   }
   byId('bootMode').textContent=enabled?'正在检测 Root / ADB…':'正在关闭…';
   byId('bootRetry').disabled=true;
@@ -270,8 +310,8 @@ if(login){
    toast('开启登录时请填写一个密码，任意长度均可');
    return;
   }
-  if(!enabled&&!window.confirm('关闭密码后，同一个局域网的设备都可以访问并控制本设备。确认关闭吗？'))return;
   const button=byId('authSave');button.disabled=true;
+  if(!enabled&&!await askAction({title:'关闭网页登录密码',message:'关闭后，同一个局域网的设备可以访问并控制本设备。',confirmText:'确认关闭'})){button.disabled=false;return}
   try{
    await api('/api/auth/config','POST',{enabled,password});
    toast('登录设置已保存，正在重新进入控制台…');
@@ -409,7 +449,7 @@ if(login){
    const remove=document.createElement('button');remove.type='button';remove.className='light';remove.textContent='卸载 '+label;
    remove.addEventListener('click',async()=>{
     closeAppMenu();
-    if(!confirm('确认卸载 '+label+'（'+pkg+'）？可能删除应用数据。'))return;
+    if(!await askAction({title:'卸载应用',message:'卸载可能删除此应用的数据，请确认操作。',target:label+' · '+pkg,confirmText:'确认卸载',danger:true}))return;
     if(await control('uninstall',{package:pkg,confirm:pkg})){toast('应用已卸载：'+label);await loadApps(true)}
    });
    menu.append(remove);
@@ -488,10 +528,7 @@ if(login){
  }
  byId('probeVnc').addEventListener('click',()=>{void probeVnc()});
  async function powerAction(action,label){
-  const answer=window.prompt(
-   '危险操作：'+label+'设备会中断当前远程连接。\nAndroid 可能要求 Root 或特殊权限。\n请输入“'+label+'”确认：','');
-  if(answer===null)return;
-  if(answer!==label){toast('已取消：输入内容与“'+label+'”不一致');return}
+  if(!await askAction({title:label==='重启'?'重启设备':'关闭设备电源',message:label+'设备会中断当前远程连接。Android 可能要求 Root 或特殊权限。',expected:label,confirmText:'确认'+label,danger:true}))return;
   try{
    await api('/api/control','POST',{action,confirm:label});
    toast('已发送'+label+'命令，请观察设备是否响应');
@@ -516,8 +553,10 @@ if(login){
   finally{button.disabled=false;}
  });
  byId('applyUpdate').addEventListener('click',async()=>{
-  if(!availableVersion||!confirm('确认安装 v'+availableVersion+'？设备服务将短暂重启。'))return;
-  const button=byId('applyUpdate');button.disabled=true;
+  if(!availableVersion)return;
+  const version=availableVersion,button=byId('applyUpdate');button.disabled=true;
+  if(!await askAction({title:'安装更新',message:'设备服务将短暂重启，更新前将验证安装包。',target:'v'+version,confirmText:'确认更新'})){button.disabled=false;return}
+  if(availableVersion!==version){toast('可用版本已变化，请重新确认');button.disabled=!availableVersion;return}
   toast('正在下载并校验更新包');
   try{await api('/api/update/apply','POST');toast('更新已准备就绪，服务即将重启');setTimeout(()=>location.reload(),14000);}
   catch(err){toast(err.message);button.disabled=false;}

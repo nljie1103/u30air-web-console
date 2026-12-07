@@ -263,14 +263,14 @@ h1 { font-size: 26px; line-height: 1.18; letter-spacing: -.9px; color: #1d2737; 
 .toast.error > svg { color: #d14a54; }
 .toast.info > svg { color: #4d81b4; }
 .toast-close { display: grid; place-items: center; background: none; border: none; margin-left: auto; color: #9da6b1; }
-.dialog-backdrop { position: fixed; inset: 0; background: #0d172a78; backdrop-filter: blur(3px); display: grid; place-items: center; padding: 20px; z-index: 100; }
-.dialog-panel { background: #fff; width: min(100%,440px); padding: 27px; border-radius: 13px; position: relative; box-shadow: 0 28px 70px #0b12263f; }
+.dialog-backdrop { position: fixed; inset: 0; overflow: auto; background: #0d172a78; backdrop-filter: blur(3px); display: grid; place-items: center; padding: 20px; z-index: 100; }
+.dialog-panel { background: #fff; width: min(100%,440px); max-height: calc(100vh - 40px); overflow: auto; outline: none; padding: 27px; border-radius: 13px; position: relative; box-shadow: 0 28px 70px #0b12263f; }
 .dialog-close { position: absolute; right: 19px; top: 18px; color: #8894a3; border: 0; background: transparent; }
 .dialog-icon { width: 44px; height: 44px; border-radius: 11px; display: grid; place-items: center; background: #edf3fb; color: #527da8; margin-bottom: 17px; }
 .dialog-icon.danger { background: #fff0f0; color: #c14a55; }
 .dialog-icon.success { background: #eafbf1; color: #2c9b71; }
 .dialog-panel h2 { font-size: 17px; color: #25334a; margin: 0 0 10px; }
-.dialog-description { line-height: 1.75; font-size: 11.5px; color: #7e8ca0; margin: 0 0 19px; white-space: pre-wrap; }
+.dialog-description { line-height: 1.75; font-size: 11.5px; color: #7e8ca0; margin: 0 0 19px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dialog-input { border: 1px solid #dbe3ec; outline: 0; border-radius: 8px; padding: 11px 12px; width: 100%; margin-bottom: 18px; font-size: 12px; }
 .dialog-input:focus { border-color: #8498b6; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 23px; }

@@ -28,6 +28,7 @@ const labels = new Map([
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg==', 'base64');
 const calls = [];
 let apkEnabled = false;
+let authEnabled=false;
 let bootState={enabled:false,prepared:false,restored:false,pending:false};
 let udpState={supported:false,installed:false,root_available:false,root_enabled:false,reason:'Permission denied',offload:'待流量验证',interface:'br0',targets:[],peers:[{ip:'192.168.0.2',mac:'02:11:22:33:44:55',interface:'br0'}],counts:{}};
 let listMode="normal";
@@ -60,7 +61,7 @@ const server = createServer(async (req, res) => {
   }
   if (path.pathname === '/assets/app.js') return respond(200, readFileSync(join(root, 'app.js')), 'text/javascript');
   if (path.pathname === '/') return respond(200, readFileSync(join(root, 'index.html')), 'text/html');
-  if (path.pathname === '/api/status') return respond(200, { version: '3.0.8', manufacturer: 'ZTE', model: 'U30 Air', android: '13', abi: 'arm64-v8a' });
+  if (path.pathname === '/api/status') return respond(200, { version: '3.0.9', manufacturer: 'ZTE', model: 'U30 Air', android: '13', abi: 'arm64-v8a' });
   if (path.pathname === '/api/metrics') return respond(200, {
     cpuPercent: 28.5, cpuCores: 8,
     memoryTotal: 4294967296, memoryUsed: 2147483648,
@@ -68,12 +69,13 @@ const server = createServer(async (req, res) => {
     uptimeSeconds: 176400,
   });
   if (path.pathname === '/api/auth/config' && req.method === 'GET')
-    return respond(200, { enabled: false });
+    return respond(200, { enabled: authEnabled });
   if (path.pathname === '/api/auth/config' && req.method === 'POST') {
     let body = '';
     for await (const chunk of req) body += chunk;
     const config = JSON.parse(body);
     calls.push({ action: 'set-auth', ...config });
+    authEnabled=config.enabled;
     return respond(200, { enabled: config.enabled, status: 'saved' });
   }
   if (path.pathname === '/api/apps') {
@@ -90,6 +92,8 @@ const server = createServer(async (req, res) => {
   if (path.pathname === '/api/novnc/status') return respond(200, {
     available: false, url: '', reason: '5800 端口未提供 noVNC 服务，设备上尚未部署独立 VNC 服务与网页代理'
   });
+  if (path.pathname === '/api/update/check') return respond(200,{available:true,latest:'3.0.10',notes:'测试更新'});
+  if (path.pathname === '/api/update/apply') {calls.push({action:'update-apply'});return respond(200,{status:'ready'});}
   if (path.pathname === '/api/control') {
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -113,6 +117,12 @@ try {
   const page = await browser.newPage({ viewport: { width: 1300, height: 900 } });
   const view=async name=>page.locator(`.view-nav button[data-view='${name}']`).click();
   const exceptions = [];
+  const nativeDialogs=[];
+  page.on('dialog',async d=>{nativeDialogs.push(d.type());await d.dismiss()});
+  const modal=page.locator('#actionDialog');
+  const accept=async title=>{await page.getByRole('dialog',{name:title,exact:true}).waitFor();await page.locator('#actionDialogConfirm').click();await modal.waitFor({state:'hidden'})};
+  const cancel=async()=>{await page.locator('#actionDialogCancel').click();await modal.waitFor({state:'hidden'})};
+
   page.on('pageerror', error => exceptions.push(error.message));
   await page.goto('http://127.0.0.1:' + server.address().port + '/', { waitUntil: 'domcontentloaded' });
   await page.getByText('v2rayNG', { exact: true }).waitFor({ timeout: 10000 });
@@ -167,17 +177,19 @@ try {
   await view('settings');
   // Browser confirmation is required even if the backend also validates
   // the exact requested word. The mock never reboots real hardware.
-  page.once('dialog', async dialog => {
-    assert.equal(dialog.type(), 'prompt');
-    await dialog.accept('wrong');
-  });
   await page.locator('#shutdownDevice').click();
-  assert.equal(calls.filter(c => c.action === 'shutdown').length, 0);
-  page.once('dialog', async dialog => {
-    assert.equal(dialog.type(), 'prompt');
-    await dialog.accept('重启');
-  });
+  await page.getByRole('dialog',{name:'关闭设备电源'}).waitFor();
+  const confirmButton=page.locator('#actionDialogConfirm');
+  assert(await confirmButton.isDisabled());
+  await page.locator('#actionDialogInput').fill('wrong');
+  assert(await confirmButton.isDisabled());
+  await page.locator('#actionDialogInput').press('Enter');
+  assert(await modal.isVisible());
+  await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});
+  assert.equal(calls.filter(c=>c.action==='shutdown').length,0);
   await page.locator('#rebootDevice').click();
+  await page.locator('#actionDialogInput').fill('重启');
+  await accept('重启设备');
   await page.waitForFunction(() => document.querySelector('#toast')?.textContent?.includes('已发送重启'));
   assert(calls.some(c => c.action === 'reboot' && c.confirm === '重启'));
   console.log('PASS power controls require explicit Chinese confirmation text');
@@ -189,16 +201,21 @@ try {
   await page.waitForFunction(()=>document.querySelector('.brand-mark')?.naturalWidth>0);
   await view('apps');
   await page.locator('#apkMode').getByText('已关闭').waitFor();
-  page.once('dialog',d=>d.accept());
-  await page.locator('#apkToggle').check();
+  await page.locator('#apkToggle').click();
+  await cancel();
+  await page.waitForFunction(()=>!document.querySelector('#apkToggle').checked&&!document.querySelector('#apkToggle').disabled);
+  await page.locator('#apkToggle').click();
+  await accept('启用 APK 安装');
+  await page.locator('#apkMode').getByText('已启用').waitFor();
   await page.locator('#apkURL').fill('https://example.com/app.apk');
-  page.once('dialog',d=>d.accept());
   await page.locator('#apkDownload').click();
+  await accept('安装 APK');
   await page.getByText('安装完成',{exact:true}).waitFor();
   assert(calls.some(c=>c.action==='apk-install'&&JSON.parse(c.body).url==='https://example.com/app.apk'));
-  page.once('dialog',d=>d.accept());
+  await page.waitForFunction(()=>!document.querySelector('#apkToggle').disabled);
   await page.locator('#apkFile').setInputFiles({name:'test.apk',mimeType:'application/vnd.android.package-archive',buffer:Buffer.from('fixture')});
-  await page.waitForFunction(()=>document.querySelector('#apkProgress')?.textContent==='安装完成');
+  await accept('安装 APK');
+  await page.waitForFunction(()=>document.querySelector('#apkProgress')?.textContent==='安装完成'&&!document.querySelector('#apkToggle').disabled);
   assert(calls.some(c=>c.action==='apk-install'&&c.kind==='application/vnd.android.package-archive'));
   console.log('PASS web APK enable, direct download and file upload');
   await view('settings');
@@ -241,13 +258,13 @@ try {
   await page.locator('#udpMAC').waitFor();
   await page.locator('#udpPeer').selectOption('02:11:22:33:44:55');
   await page.locator('#udpNote').fill('<iPhone>');
-  page.once('dialog',d=>d.accept());
   await page.locator('#udpAdd').click();
+  await accept('限制客户端 UDP');
   await page.locator('#udpMode').getByText('规则一致 · 待流量验证').waitFor();
   assert(calls.some(c=>c.action==='udp-config'&&c.config.action==='add'&&c.config.mac==='02:11:22:33:44:55'));
   await page.locator('#udpTargets').getByText('<iPhone> · 02:11:22:33:44:55 · br0',{exact:true}).waitFor();
-  page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'解除 02:11:22:33:44:55'}).click();
+  await accept('解除 UDP 限制');
   await page.locator('#udpMode').getByText('未配置限制').waitFor();
   console.log('PASS web UDP permission gate, target selection, literal note and remove');
 
@@ -262,6 +279,20 @@ try {
   await authReload;
   await page.getByText('v2rayNG',{exact:true}).waitFor();
   console.log('PASS live CPU/RAM/storage telemetry and one-character password setting');
+  await view('settings');
+  await page.locator('#authMode').getByText('已启用').waitFor();
+  await page.locator('#authToggle').uncheck();
+  await page.locator('#authSave').click();
+  await cancel();
+  assert(authEnabled);
+  await page.locator('#authSave').click();
+  const disableReload=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()});
+  await accept('关闭网页登录密码');
+  await disableReload;
+  await page.getByText('v2rayNG',{exact:true}).waitFor();
+  assert(!authEnabled);
+  console.log('PASS custom password-off dialog and cancellation');
+
 
   await view('apps');
   await page.locator('#searchApps').fill('v2rayNG');
@@ -308,8 +339,8 @@ try {
   await page.getByRole('button',{name:'卸载 v2rayNG',exact:true}).waitFor();
   assert.equal(calls.filter(c=>c.action==='launch').length,launchCount);
   await app.click({button:'right'});
-  page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'卸载 v2rayNG',exact:true}).click();
+  await accept('卸载应用');
   await page.waitForFunction(()=>document.querySelector('#toast')?.textContent.includes('应用已卸载'));
   assert(calls.some(c=>c.action==='uninstall'&&c.package==='com.v2ray.ang'&&c.confirm==='com.v2ray.ang'));
   // Mobile navigation must hide the long card stack.
@@ -336,6 +367,20 @@ try {
   assert((await page.locator('#appCount').textContent()).includes('仅前 300 个'));
   console.log('PASS package errors, true empty list, truncation and label refresh');
 
+  await page.setViewportSize({width:390,height:600});
+  await view('settings');
+  await page.locator('#checkUpdate').click();
+  await page.locator('#applyUpdate').click();
+  await page.getByRole('dialog',{name:'安装更新'}).waitFor();
+  const bounds=await modal.boundingBox();
+  assert(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=390&&bounds.y+bounds.height<=600);
+  await cancel();
+  assert(!calls.some(c=>c.action==='update-apply'));
+  await page.locator('#applyUpdate').click();
+  await accept('安装更新');
+  await page.waitForFunction(()=>document.querySelector('#toast')?.textContent.includes('更新已准备就绪'));
+  assert(calls.some(c=>c.action==='update-apply'));
+  assert.deepEqual(nativeDialogs,[],'No project operation may use browser-native dialogs');
   assert.deepEqual(exceptions, [], 'Frontend script must stay error-free');
   console.log('ANDROID_WEB_APPS_E2E_OK');
 } finally {

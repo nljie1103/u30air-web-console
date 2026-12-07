@@ -56,7 +56,7 @@ try {
       window.__calls.push({name,args});return response;
     };
     const mockBackend = {
-      environment: capture('environment',{version:'3.0.8',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
+      environment: capture('environment',{version:'3.0.9',adb_path:'C:\\Android\\adb.exe',adb_found:true}),
       list_devices: async () => {window.__calls.push({name:'list_devices',args:[]});return window.__devices},
       device_info: async serial => { const data = await capture('device_info',{
         brand:'ZTE',model:'U30 Air',manufacturer:'ZTE',android:'13',
@@ -78,8 +78,8 @@ try {
       choose_apk:capture('choose_apk','C:/Downloads/test.apk'),
       install_application:capture('install_application','Success'),
       get_logs:capture('get_logs',[]), clear_logs:capture('clear_logs',true),
-      install_latest:capture('install_latest',{url:'http://192.168.0.1:8765',version:'3.0.8',password:'',auth_kept:false}),
-      check_release:capture('check_release',{version:'3.0.8',notes:'视觉恢复验证'}),
+      install_latest:capture('install_latest',{url:'http://192.168.0.1:8765',version:'3.0.9',password:'',auth_kept:false}),
+      check_release:capture('check_release',{version:'3.0.9',notes:'视觉恢复验证'}),
       install_official_adb:capture('install_official_adb','C:\\Android\\adb.exe'),
     };
     // Exercise the production RPC adapter instead of replacing its API.
@@ -95,7 +95,7 @@ try {
   assert.equal(await page.locator('button.nav-item').count(),6);
   const sidebarColor = await page.locator('.sidebar').evaluate(el=>getComputedStyle(el).backgroundColor);
   assert.equal(sidebarColor,'rgb(255, 255, 255)');
-  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.8'),true);
+  assert.equal((await page.locator('.sidebar-profile').innerText()).includes('3.0.9'),true);
   console.log('PASS restored original shadcn-style sidebar and four dashboard cards');
 
   await page.locator('.sidebar-toggle').click();
@@ -218,6 +218,16 @@ try {
   await page.locator('button.nav-item[title="设置"]').click();
   await page.getByRole('button',{name:'关机',exact:true}).click();
   const offDialog=page.getByRole('dialog',{name:'关闭设备电源'});
+  await offDialog.waitFor();
+  await page.waitForFunction(()=>document.activeElement?.classList.contains('dialog-cancel'));
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  assert(await offDialog.evaluate(el=>el.contains(document.activeElement)));
+  await page.keyboard.press('Escape');
+  await offDialog.waitFor({state:'hidden'});
+  assert(!(await page.evaluate(()=>window.__calls.some(c=>c.name==='poweroff'))));
+  await page.getByRole('button',{name:'关机',exact:true}).click();
+
   await offDialog.getByText('U30-AIR-TEST',{exact:true}).waitFor();
   await page.evaluate(()=>{window.__devices=[{serial:'U30-AIR-TEST',state:'offline'},{serial:'SECOND-DEVICE',state:'device'}]});
   await offDialog.getByRole('button',{name:'确认关机'}).click();

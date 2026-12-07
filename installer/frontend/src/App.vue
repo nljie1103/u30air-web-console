@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { version as clientVersion } from '../package.json'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   Activity, AppWindow, ArrowRight, ArrowUpRight,
   Check, CheckCircle2, ChevronDown, ChevronRight, CircleAlert,
@@ -95,6 +95,8 @@ const editAuthEnabled = ref(true)
 const editAuthPassword = ref('')
 const modal = ref<DialogData | null>(null)
 const modalInput = ref('')
+const dialogSubmitting = ref(false)
+let dialogPreviousFocus: HTMLElement | null = null
 const pendingInstall = ref<ResultInstall | null>(null)
 const infoDismissed = ref(false)
 const toast = ref<{ type: 'success' | 'error' | 'info'; message: string } | null>(null)
@@ -360,10 +362,41 @@ function openDialog(data: DialogData) {
   if (data.serial && !targetValid(data.serial)) {
     showToast('设备已变化或状态未确认，请重新操作', 'error'); return
   }
+  if (modal.value || pendingInstall.value) return
   modalInput.value = data.initial || ''
   modal.value = data
 }
 function closeDialog() { modal.value = null; modalInput.value = '' }
+watch(() => Boolean(modal.value || pendingInstall.value), async open => {
+  if (open) {
+    dialogPreviousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    await nextTick()
+    const panel = document.querySelector<HTMLElement>('.dialog-panel')
+    ;(panel?.querySelector<HTMLElement>('.dialog-input, .dialog-cancel, .dialog-finish') || panel)?.focus()
+  } else {
+    await nextTick()
+    if (!modal.value && !pendingInstall.value && dialogPreviousFocus?.isConnected) dialogPreviousFocus.focus()
+    dialogPreviousFocus = null
+  }
+})
+function dialogKeys(event: KeyboardEvent) {
+  if (!modal.value && !pendingInstall.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    if (modal.value) closeDialog()
+    else pendingInstall.value = null
+    return
+  }
+  if (event.key !== 'Tab') return
+  const panel = document.querySelector<HTMLElement>('.dialog-panel')
+  const items = Array.from(panel?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [href], [tabindex="0"]') || []).filter(el => el.getClientRects().length)
+  const first=items[0], last=items[items.length-1]
+  if (!first) { event.preventDefault(); panel?.focus(); return }
+  if (!panel?.contains(document.activeElement) || (event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+    event.preventDefault(); (event.shiftKey ? last : first).focus()
+  }
+}
+
 watch(selected, () => {
   installBoot.value = false
   installPassword.value = ''
@@ -392,12 +425,13 @@ watch([selected, selectedReady], () => {
 async function confirmDialog() {
   const value = modalInput.value.trim()
   const m = modal.value
-  if (!m) return
+  if (!m || dialogSubmitting.value) return
   if (m.expected && value !== m.expected) { showToast('确认内容不匹配', 'error'); return }
   if (m.inputLabel && !value) { showToast('请填写必要信息', 'error'); return }
   if (m.serial) {
     const serial = m.serial, epoch = deviceEpoch
     if (!targetValid(serial) || quietScanBusy) { closeDialog(); showToast('设备状态正在变化，请重新操作', 'error'); return }
+    dialogSubmitting.value = true
     try {
       const found = await invoke<Device[]>('list_devices')
       if (modal.value !== m || epoch !== deviceEpoch || !targetValid(serial) ||
@@ -408,7 +442,7 @@ async function confirmDialog() {
     } catch {
       if (modal.value === m) closeDialog()
       showToast('无法确认设备在线，已取消操作', 'error'); return
-    }
+    } finally { dialogSubmitting.value = false }
   }
   if (modal.value !== m) return
   closeDialog()
@@ -791,12 +825,14 @@ onMounted(() => {
   bridgePoll = setInterval(() => { if (!initialized) void initialize() }, 400)
   startupTimeout = setTimeout(() => { if (!ready.value) startupSlow.value = true }, 12000)
   window.addEventListener('pointerdown', closeDeviceMenu)
+  window.addEventListener('keydown', dialogKeys)
 })
 onUnmounted(() => {
   if (bridgePoll) clearInterval(bridgePoll)
   if (startupTimeout) clearTimeout(startupTimeout)
   window.removeEventListener('pywebviewready', initialize)
   window.removeEventListener('pointerdown', closeDeviceMenu)
+  window.removeEventListener('keydown', dialogKeys)
   if (timer) clearInterval(timer)
   if (noticeTimer) clearTimeout(noticeTimer)
 })
@@ -1329,23 +1365,23 @@ watch(showSystem, () => {
     </div>
 
     <div v-if="modal" class="dialog-backdrop" role="presentation" @click.self="closeDialog">
-      <div class="dialog-panel" role="dialog" aria-modal="true" :aria-label="modal.title">
-        <button class="dialog-close" title="关闭" @click="closeDialog"><X :size="17" /></button>
+      <div class="dialog-panel" tabindex="-1" role="dialog" aria-modal="true" :aria-label="modal.title">
+        <button class="dialog-close" title="关闭" aria-label="关闭弹窗" @click="closeDialog"><X :size="17" /></button>
         <div class="dialog-icon" :class="{ danger: modal.destructive }"><ShieldAlert v-if="modal.destructive" :size="22" /><Info v-else :size="22" /></div>
         <h2>{{ modal.title }}</h2><p v-if="modal.serial" class="dialog-description">目标设备：<strong>{{ modal.serial }}</strong></p><p class="dialog-description">{{ modal.description }}</p>
         <template v-if="modal.inputLabel">
-          <label class="field-label">{{ modal.inputLabel }}</label>
-          <input v-model="modalInput" class="dialog-input" :placeholder="modal.inputPlaceholder || ''"
-            @keyup.enter="confirmDialog" autofocus />
+          <label class="field-label" for="dialogInput">{{ modal.inputLabel }}</label>
+          <input id="dialogInput" v-model="modalInput" class="dialog-input" :placeholder="modal.inputPlaceholder || ''"
+            @keyup.enter="confirmDialog" />
         </template>
-        <div class="dialog-actions"><button class="btn btn-outline" @click="closeDialog">取消</button>
+        <div class="dialog-actions"><button class="btn btn-outline dialog-cancel" @click="closeDialog">取消</button>
           <button class="btn" :class="modal.destructive ? 'btn-destructive' : 'btn-primary'"
-            :disabled="Boolean(modal.expected) && modalInput.trim() !== modal.expected" @click="confirmDialog">{{ modal.confirmText }}</button></div>
+            :disabled="dialogSubmitting || (Boolean(modal.expected) && modalInput.trim() !== modal.expected) || (Boolean(modal.inputLabel) && !modalInput.trim())" @click="confirmDialog">{{ dialogSubmitting ? '正在确认设备…' : modal.confirmText }}</button></div>
       </div>
     </div>
 
     <div v-if="pendingInstall" class="dialog-backdrop" role="presentation">
-      <div class="dialog-panel" role="dialog" aria-modal="true" aria-label="安装完成">
+      <div class="dialog-panel" tabindex="-1" role="dialog" aria-modal="true" aria-label="安装完成">
         <div class="dialog-icon success"><Check :size="23" /></div>
         <h2>安装已完成</h2><p class="dialog-description">设备 {{ pendingInstall.serial }} 的网页桌面 v{{ pendingInstall.version }} 已部署，{{ pendingInstall.auth_kept ? '已保留原网页登录设置。' : pendingInstall.password ? '请妥善保存自定义的登录密码。' : '已设置为免密码访问。' }}</p>
         <div class="result-field"><small>访问地址</small><div><b>{{ pendingInstall.url }}</b><button @click="copyText(pendingInstall.url)"><Copy :size="15" /></button></div></div>
@@ -1353,7 +1389,7 @@ watch(showSystem, () => {
         <div v-else class="result-field"><small>网页登录</small><div><b>{{ pendingInstall.auth_kept ? '保留现有设置' : '无需密码' }}</b></div></div>
         <p v-if="pendingInstall.bootMessage" class="field-help">{{pendingInstall.bootMessage}}</p>
         <button v-if="pendingInstall.bootPending" class="btn btn-outline full-button" @click="pendingInstall=null;openWeb()">打开网页完成自启设置</button>
-        <button class="btn btn-primary full-button" @click="pendingInstall = null">完成</button>
+        <button class="btn btn-primary full-button dialog-finish" @click="pendingInstall = null">完成</button>
       </div>
     </div>
   </div>

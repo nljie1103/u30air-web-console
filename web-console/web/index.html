@@ -125,11 +125,19 @@
   </aside>
  </main>
  </div>
- <dialog id="bootDialog" class="awd-dialog" aria-labelledby="bootDialogTitle" aria-describedby="bootDialogText">
-   <form method="dialog">
-     <h2 id="bootDialogTitle">启用设备开机自启</h2>
-     <p id="bootDialogText">优先检测已有 Root；不可用时自动准备 ADB 辅助组件。系统要求授权时，请在设备桌面确认。</p>
-     <div class="panel-actions"><button type="submit" value="cancel" class="light" autofocus>取消</button><button type="submit" value="enable" class="primary">确认开启</button></div>
+ <dialog id="actionDialog" class="awd-dialog" aria-labelledby="actionDialogTitle" aria-describedby="actionDialogText">
+   <form method="dialog" id="actionDialogForm">
+     <button type="button" id="actionDialogClose" class="dialog-close" aria-label="关闭弹窗">×</button>
+     <div class="dialog-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/></svg></div>
+     <h2 id="actionDialogTitle"></h2>
+     <p id="actionDialogText"></p>
+     <div id="actionDialogTarget" class="dialog-target" hidden></div>
+     <div id="actionDialogInputGroup" hidden>
+       <label id="actionDialogLabel" for="actionDialogInput"></label>
+       <input id="actionDialogInput" type="text" autocomplete="off" spellcheck="false"/>
+       <p class="dialog-hint" id="actionDialogHint">输入完全一致的内容后才可继续。</p>
+     </div>
+     <div class="panel-actions"><button type="button" id="actionDialogCancel" class="light">取消</button><button type="submit" id="actionDialogConfirm" class="primary">确认</button></div>
    </form>
  </dialog>
  <div id="toast" role="status" aria-live="polite"></div>

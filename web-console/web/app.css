@@ -83,12 +83,23 @@ img.brand-mark{object-fit:contain;background:transparent;box-shadow:none;border:
 #udpHint{overflow-wrap:anywhere}
 #udpActions{flex-wrap:wrap;margin-top:12px}
 
-/* Local controls use a native dialog with project styling, not window.confirm. */
-.awd-dialog{box-sizing:border-box;width:min(440px,calc(100% - 32px));max-height:calc(100% - 32px);border:1px solid #e2e8f0;border-radius:16px;padding:24px;color:#172033;background:#fff;box-shadow:0 16px 60px #17203333}
-.awd-dialog::backdrop{background:#17203366}
-.awd-dialog h2{font-size:19px;margin:0 0 12px}
-.awd-dialog p{font-size:14px;color:#475569;line-height:1.7;margin:0 0 24px}
-.awd-dialog .panel-actions{display:flex;gap:10px;justify-content:flex-end}
-.awd-dialog button{border:1px solid #dce2ea;border-radius:9px;padding:10px 16px;font-size:14px;cursor:pointer}
+/* Shared project modal; native dialog supplies focus trap and inert backdrop. */
+.awd-dialog{box-sizing:border-box;width:min(440px,calc(100% - 32px));max-height:calc(100% - 32px);max-height:calc(100dvh - 32px);overflow:auto;border:1px solid #e2e8f0;border-radius:16px;padding:26px;color:#25334a;background:#fff;box-shadow:0 22px 70px #17203340}
+.awd-dialog::backdrop{background:#17203378;backdrop-filter:blur(2px)}
+.awd-dialog .dialog-symbol{width:44px;height:44px;display:grid;place-items:center;background:#edf3fb;color:#527da8;border-radius:11px;margin-bottom:16px}
+.awd-dialog.destructive .dialog-symbol{background:#fff0f0;color:#bd4651}
+.awd-dialog .dialog-close{position:absolute;top:15px;right:15px;width:32px;height:32px;padding:0;font-size:24px;line-height:1;background:transparent;color:#64748b;border:0}
+.awd-dialog h2{font-size:19px;line-height:1.4;margin:0 0 10px;padding-right:20px}
+.awd-dialog p{font-size:14px;color:#475569;line-height:1.7;margin:0 0 18px;white-space:pre-wrap;overflow-wrap:anywhere}
+.awd-dialog .dialog-target{font-size:13px;line-height:1.5;padding:12px;border:1px solid #e2e8f0;background:#f8fafc;border-radius:9px;overflow-wrap:anywhere;margin-bottom:16px}
+.awd-dialog label{display:block;font-size:13px;font-weight:600;margin-bottom:8px}
+.awd-dialog input{width:100%;padding:11px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#25334a}
+.awd-dialog .dialog-hint{font-size:12px;margin:7px 0 0;color:#64748b}
+.awd-dialog .panel-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:24px;flex-wrap:wrap}
+.awd-dialog button{min-height:40px;border:1px solid #dce2ea;border-radius:9px;padding:10px 16px;font-size:14px;cursor:pointer}
 .awd-dialog .light{background:#fff;color:#334155}
 .awd-dialog .primary{background:#202b40;color:#fff;border-color:#202b40}
+.awd-dialog.destructive .primary{background:#b93f4a;border-color:#b93f4a;color:#fff}
+.awd-dialog button:disabled{opacity:.45;cursor:not-allowed}
+.awd-dialog [hidden]{display:none!important}
+@media(max-width:480px){.awd-dialog{padding:20px}.awd-dialog .panel-actions button{flex:1;min-height:44px}}
