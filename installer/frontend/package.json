@@ -13,7 +13,7 @@
     "vue": "^3.5.18"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.0.1",
+    "@vitejs/plugin-vue": "^6.1.1",
     "playwright-core": "^1.56.1",
     "typescript": "~5.9.2",
     "vite": "^7.1.7",
