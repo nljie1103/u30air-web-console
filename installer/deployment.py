@@ -19,6 +19,7 @@ import os
 from adb_client import ADB, ADBError, DATA_DIR, is_rfc1918, managed_adb_candidates, ADB_DISTRIBUTION
 from device_job import run_device_job
 from process_lock import process_lock
+import release_signing
 
 
 REPOSITORY = "nljie1103/u30air-web-console"
@@ -40,26 +41,33 @@ class Package:
     files: dict[str, bytes]
 
 
+DOWNLOAD_PREFIX = f"https://github.com/{REPOSITORY}/releases/download/"
+
+
 def parse_release(data: dict) -> dict:
     version_tag = data.get("tag_name", "")
     if not re.fullmatch(r"v\d+\.\d+\.\d+", version_tag):
         raise ValueError("GitHub Release 版本号格式不正确")
-    for a in data.get("assets", []):
-        if a.get("name") != PACKAGE_NAME:
-            continue
-        url = a.get("browser_download_url", "")
-        if not url.startswith(f"https://github.com/{REPOSITORY}/releases/download/"):
-            raise ValueError("Release 下载地址不可信")
-        digest = a.get("digest", "")
-        if not re.fullmatch(r"sha256:[a-fA-F0-9]{64}", digest):
-            raise ValueError("Release 没有提供可验证的 SHA256 摘要")
-        return {
-            "version": version_tag[1:],
-            "notes": data.get("body") or "",
-            "url": url,
-            "sha256": digest[7:].lower(),
-        }
-    raise ValueError("Release 缺少 Android ARM64 安装 ZIP")
+    assets = {a.get("name"): a for a in data.get("assets", []) if isinstance(a, dict)}
+    package = assets.get(PACKAGE_NAME)
+    if package is None:
+        raise ValueError("Release 缺少 Android ARM64 安装 ZIP")
+    url = package.get("browser_download_url", "")
+    if not url.startswith(DOWNLOAD_PREFIX):
+        raise ValueError("Release 下载地址不可信")
+    digest = package.get("digest", "")
+    if not re.fullmatch(r"sha256:[a-fA-F0-9]{64}", digest):
+        raise ValueError("Release 没有提供可验证的 SHA256 摘要")
+    signature_url = (assets.get(PACKAGE_NAME + ".sig") or {}).get("browser_download_url", "")
+    if signature_url and not signature_url.startswith(DOWNLOAD_PREFIX):
+        raise ValueError("Release 签名地址不可信")
+    return {
+        "version": version_tag[1:],
+        "notes": data.get("body") or "",
+        "url": url,
+        "sha256": digest[7:].lower(),
+        "signature_url": signature_url,
+    }
 
 
 def fetch_release() -> dict:
@@ -89,6 +97,18 @@ def download_release(release: dict, progress=lambda _: None) -> bytes:
     actual = hashlib.sha256(content).hexdigest()
     if actual != release["sha256"]:
         raise ValueError("安装包 SHA256 校验失败，已停止安装")
+    keys = release_signing.trusted_keys()
+    if keys:
+        # Once a signing key is published, a release without a valid
+        # signature is refused even if GitHub reports a matching digest.
+        if not release.get("signature_url"):
+            raise ValueError("该版本没有发布签名文件，已停止安装")
+        with urlopen(Request(release["signature_url"], headers={"User-Agent": "Android-Web-Desktop-Manager"}), timeout=30) as r:
+            signature = r.read(1025)
+        if len(signature) > 1024:
+            raise ValueError("签名文件过大")
+        release_signing.verify_release(content, signature.decode("ascii", "replace"), keys)
+        progress("安装包签名验证通过")
     return content
 
 

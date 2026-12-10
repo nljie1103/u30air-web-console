@@ -9,6 +9,7 @@ from unittest.mock import patch
 DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DIR))
 from bridge import DesktopBridge
+from version import APP_VERSION
 
 
 class TestDesktopBridge(unittest.TestCase):
@@ -22,7 +23,8 @@ class TestDesktopBridge(unittest.TestCase):
 
     def test_version_and_config(self):
         env = self.bridge.environment()
-        self.assertEqual(env["version"], "3.0.9")
+        # The single version constant, not a literal that must be edited per release.
+        self.assertEqual(env["version"], APP_VERSION)
         self.assertIn("adb_found", env)
         self.assertTrue(Path(self.bridge.settings_file).parent.is_dir())
 

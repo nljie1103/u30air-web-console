@@ -27,12 +27,16 @@ class TestDeviceTransaction(unittest.TestCase):
     def setUpClass(cls):
         import fcntl
         cls.fcntl = fcntl
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            try:
-                s.connect(("192.0.2.1", 9))  # Route selection only; sends no packets.
-                cls.ip = s.getsockname()[0]
-            except OSError:
-                cls.ip = socket.gethostbyname(socket.gethostname())
+        # AWD_TEST_LAN_IP names an already assigned private address when the
+        # default route has none (containers, some developer machines).
+        cls.ip = os.environ.get("AWD_TEST_LAN_IP", "")
+        if not cls.ip:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                try:
+                    s.connect(("192.0.2.1", 9))  # Route selection only; sends no packets.
+                    cls.ip = s.getsockname()[0]
+                except OSError:
+                    cls.ip = socket.gethostbyname(socket.gethostname())
         if not any(ipaddress.ip_address(cls.ip) in ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")):
             raise unittest.SkipTest("no assigned private IPv4 for real process tests")
         cls.tmp = tempfile.TemporaryDirectory(prefix="awd-real-test-")
@@ -41,7 +45,7 @@ class TestDeviceTransaction(unittest.TestCase):
         cls.binary = cls.root / "desktopd"
         cls.helper = cls.root / "maintenance"
         subprocess.run(["go","build","-ldflags",f"-X main.version={VERSION}","-o",str(cls.binary),"."],cwd=SOURCE,check=True,timeout=120)
-        subprocess.run(["go","build","-o",str(cls.helper),"maintenance_tool.go","device_job.go","transaction.go","cli_deploy.go","service.go","auth_config.go","boot.go","boot_magisk.go","udp_policy.go"],cwd=SOURCE,check=True,timeout=120)
+        subprocess.run(["go","build","-o",str(cls.helper),"maintenance_tool.go","device_job.go","transaction.go","cli_deploy.go","service.go","auth_config.go","boot.go","boot_magisk.go","udp_policy.go","util.go"],cwd=SOURCE,check=True,timeout=120)
 
     def setUp(self):
         self.testdir = Path(tempfile.mkdtemp(dir=self.root))

@@ -270,15 +270,7 @@ func validateAssignedEndpoint(addr string) error {
 		return fmt.Errorf("cannot confirm network interfaces: %w", err)
 	}
 	for _, iface := range interfaces {
-		name := strings.ToLower(iface.Name)
-		mobile := false
-		for _, prefix := range []string{"rmnet", "ccmni", "pdp", "wwan", "tun", "tap", "ppp", "ipsec", "vti"} {
-			if strings.HasPrefix(name, prefix) {
-				mobile = true
-				break
-			}
-		}
-		if mobile {
+		if wanOrTunnelInterface(iface.Name) {
 			continue
 		}
 		addresses, e := iface.Addrs()
@@ -300,7 +292,7 @@ func priorAuth(state, previous string) (authConfig, bool, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return authConfig{}, false, err
 	}
-	legacyPass := strings.TrimSuffix(string(legacy), "\n")
+	legacyPass := readPasswordFile(legacy)
 	_, authErr := os.Lstat(filepath.Join(state, "auth.json"))
 	if authErr != nil && !os.IsNotExist(authErr) {
 		return authConfig{}, false, authErr
@@ -697,8 +689,26 @@ func installPackageFile(ctx context.Context, path string) error {
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.CombinedOutput()
 	result := strings.TrimSpace(string(out))
-	if err != nil || result != "Success" {
-		return fmt.Errorf("Android 安装失败：%s (%v)", result, err)
+	if err != nil || !pmSucceeded(result) {
+		return fmt.Errorf("Android 安装失败：%s (%v)", truncateUTF8(result, 600), err)
 	}
 	return nil
+}
+
+// pmSucceeded accepts package-manager output whose final line is "Success".
+// Some firmwares print harmless warnings (linker, streaming, JIT) before it,
+// and the exact whole-output match used in v3.0.x then reported a completed
+// install as failed. An explicit Failure line still counts as failure.
+func pmSucceeded(output string) bool {
+	last := ""
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "Failure") {
+			return false
+		}
+		if line != "" {
+			last = line
+		}
+	}
+	return last == "Success"
 }

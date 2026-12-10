@@ -1,105 +1,364 @@
-:root{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:#202733;background:#f5f6f8;font-size:14px;--line:#e7e9ed;--muted:#7d8695;--main:#262c35}
-*{box-sizing:border-box}body{margin:0}button,input{font:inherit}button{cursor:pointer;transition:background .12s ease,transform .12s ease}button:disabled{opacity:.42;cursor:not-allowed}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #aab9ce;outline-offset:2px}
-.app{max-width:1550px;margin:auto;padding:22px 25px}.topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:23px;gap:16px}.identity{display:flex;align-items:center;gap:14px}.brand-mark{width:43px;height:43px;border-radius:12px;background:#262c35;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:23px;flex:none}.brand-mark svg{width:23px;height:23px}.brand-mark.large{width:53px;height:53px;font-size:27px}
-h1{font-size:19px;font-weight:680;letter-spacing:-.4px;margin:0 0 3px}h2{font-size:14px;font-weight:690;margin:0}.subtitle,.secondary,.small-muted{color:var(--muted);font-size:12px}.top-right,.screen-tools,.panel-head,.toolbar,.btn-group,.panel-actions{display:flex;align-items:center;gap:9px}.top-right .mini{font-size:12px;color:#667182}.dot{width:8px;height:8px;background:#b4b8c1;border-radius:50%}.dot.ok{background:#35a56d}.version{background:#e9ecf0;padding:5px 8px;border-radius:6px}.icon-button{width:33px;height:33px;border:1px solid var(--line);border-radius:8px;background:#fff;display:grid;place-items:center}.icon-button svg{height:16px;width:16px}
-.workspace{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:17px}.desktop-col,.panel{background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:0 5px 20px #26344506}.desktop-col{min-width:0;padding:16px;align-self:start}.screen-top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:15px}.screen-top>div:first-child{display:flex;flex-direction:column;gap:3px}.screen-top strong{font-weight:670}.tiny-tag{font-size:11px;color:#67717d;background:#f1f3f5;padding:4px 8px;border-radius:5px;white-space:nowrap}.small-button{background:#fff;border:1px solid var(--line);border-radius:7px;padding:6px 10px;color:#57606f;font-size:12px}
-.screen-frame{width:100%;min-height:540px;background:#e9edf2;border:1px solid #e5e8ec;border-radius:11px;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}.screen-frame img{display:none;max-width:100%;max-height:min(72vh,840px);object-fit:contain;touch-action:none;user-select:none;-webkit-user-drag:none;cursor:crosshair}.empty-state{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;color:#687789;font-size:13px;padding:20px}.empty-state strong{color:#4d5969;font-weight:620}.screen-icon{font-size:43px;color:#b5beca;margin-bottom:8px}
-.toolbar{justify-content:space-between;margin-top:14px;flex-wrap:wrap}.btn-group{flex-wrap:wrap}.btn-group button,.panel-actions button{background:#f7f8fa;border:1px solid var(--line);border-radius:8px;padding:9px 11px;color:#333d4b;font-size:12px}.btn-group button:hover,.small-button:hover,.icon-button:hover,.panel-actions .light:hover{background:#eceff3}.frame-info{color:#97a0ad;font-size:11px}
-.sidebar{min-width:0}.panel{padding:18px;margin-bottom:15px}.panel-head{justify-content:space-between;margin-bottom:11px}.panel p{color:#828b9a;font-size:12px;line-height:1.65;margin:3px 0 13px}.panel input{width:100%;padding:10px 11px;border-radius:8px;border:1px solid #e3e6ec;background:#fafbfc;outline:none;font-size:12px}.panel input:focus{border-color:#9cacc0}.apps{max-height:270px;overflow:auto;margin-top:11px}.app-item{width:100%;text-align:left;display:flex;align-items:center;gap:10px;padding:10px 6px;border:0;background:transparent;border-bottom:1px solid #f0f2f5;color:#353e4c;font-size:12px;word-break:break-all}.app-item:hover{background:#f6f8fa}.app-avatar{width:29px;height:29px;border-radius:8px;background:#edf0f5;color:#53627b;display:grid;place-items:center;font-weight:700;flex:none}.muted{color:#909aa8;font-size:12px;padding:10px 2px}.info-line{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid #f0f2f5;font-size:12px;color:#8490a0}.info-line:last-child{border:0}.info-line b{color:#475061;font-weight:600;word-break:break-all;text-align:right}.panel-actions .primary,button.primary{background:#262c35;color:#fff;border:1px solid #262c35;border-radius:8px;padding:9px 13px}.panel-actions .primary:hover,button.primary:hover{background:#414852}.release-note{font-size:12px;color:#57616e;white-space:pre-wrap;padding:10px;background:#f6f7fa;border-radius:8px;margin-top:10px;max-height:200px;overflow:auto}.secondary-link{color:#425f82;font-size:12px;text-decoration:none}.secondary-link:hover{text-decoration:underline}
-#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);pointer-events:none;border-radius:9px;background:#232b36;color:white;padding:11px 16px;opacity:0;transition:opacity .25s;font-size:12px;max-width:92vw;text-align:center}#toast.show{opacity:1}
-.login-background{min-height:100vh;display:grid;place-items:center;background:#f4f5f8;padding:15px}.login-card{background:white;border:1px solid var(--line);box-shadow:0 14px 50px #1d2a3d0c;border-radius:16px;padding:32px;width:100%;max-width:400px}.login-card h1{font-size:22px;margin-top:17px}.login-card p{color:#85909f;font-size:13px;line-height:1.7;margin:8px 0 23px}.login-card label{font-size:12px;color:#606c7d;display:block;margin-bottom:9px}.login-card input{width:100%;padding:12px;border-radius:9px;border:1px solid #dfe4ea;outline:none}.login-submit{width:100%;margin-top:15px;padding:12px!important}.error{min-height:20px;font-size:12px;color:#b73333;margin-top:8px}.login-foot{text-align:center;margin-top:15px;color:#a4acb5;font-size:11px}
-@media(max-width:1100px){.workspace{grid-template-columns:minmax(0,1fr) 300px}.screen-frame{min-height:430px}}@media(max-width:850px){.workspace{grid-template-columns:1fr}.sidebar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.panel{margin-bottom:0}.screen-frame{min-height:340px}}@media(max-width:520px){.app{padding:15px 10px}.topbar{margin-bottom:16px}.top-right .mini:not(.version){display:none}.identity{gap:9px}.brand-mark{width:38px;height:38px}h1{font-size:16px}.screen-top{align-items:flex-start}.tiny-tag{display:none}.sidebar{display:block}.panel{margin-bottom:12px}.desktop-col{padding:11px}.screen-frame{min-height:300px}.btn-group button{flex:1}.toolbar{display:block}.frame-info{margin-top:10px}.login-card{padding:25px}}
+/* Android Web Desktop console. Plain CSS, no build step; served with an ETag. */
 
-
-/* Native Android APK labels and icons, with package-name fallback. */
-.app-item{min-height:56px;padding:9px 7px;word-break:normal}
-.app-avatar{width:36px;height:36px;border-radius:10px;overflow:hidden;font-size:14px}
-.app-icon{width:100%;height:100%;object-fit:contain;display:block}
-.app-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:4px}
-.app-title{font-size:12.5px;font-weight:650;overflow-wrap:anywhere;color:#303b4a}
-.app-package{font-size:10px;color:#8c97a5;overflow-wrap:anywhere}
-
-
-/* Dedicated phone gestures, safe power management and an optional noVNC status. */
-.gesture-row{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-top:10px;padding:10px 0 2px;border-top:1px solid #f0f2f5}
-.gesture-caption{font-size:11px;color:#8a95a4;margin-right:3px}
-.gesture-row button{background:#f7f8fb;border:1px solid var(--line);border-radius:8px;color:#415066;font-size:12px;padding:8px 13px}
-.gesture-row button:hover{background:#e9f0f9}
-.vnc-status{font-size:12px;color:#677586;background:#f5f7fa;border:1px solid #e7edf4;border-radius:9px;padding:11px 12px;margin:10px 0;line-height:1.6}
-.power-actions{flex-wrap:wrap}
-.power-actions button.danger{border:1px solid #f4c7cb;background:#fff4f4;color:#b93f4a;border-radius:8px;padding:9px 13px;font-size:12px}
-.power-actions button.danger:hover{background:#ffe6e8}
-.desktop-col:fullscreen{box-sizing:border-box;width:100vw;height:100vh;background:#fff;border-radius:0;padding:16px;display:flex;flex-direction:column;overflow:auto}
-.desktop-col:fullscreen .screen-frame{flex:1;min-height:0;max-height:none}
-.desktop-col:fullscreen .screen-frame img{max-height:calc(100vh - 210px)}
-.desktop-col:fullscreen .toolbar,.desktop-col:fullscreen .gesture-row{flex-shrink:0}
-@media(max-width:520px){
- .gesture-row{justify-content:space-between}
- .gesture-caption{width:100%}
- .gesture-row button{flex:1;min-width:62px}
- .power-actions button{flex:1}
- .desktop-col:fullscreen{padding:9px}
+:root {
+  --ink: #202733;
+  --ink-strong: #262c35;
+  --ink-soft: #475061;
+  --muted: #7d8695;
+  --muted-soft: #97a0ad;
+  --line: #e7e9ed;
+  --line-soft: #f0f2f5;
+  --surface: #fff;
+  --surface-soft: #f7f8fa;
+  --surface-hover: #eceff3;
+  --page: #f5f6f8;
+  --focus: #aab9ce;
+  --ok: #35a56d;
+  --danger: #b93f4a;
+  --danger-soft: #fff4f4;
+  --danger-line: #f4c7cb;
+  --warn-soft: #fff6ed;
+  --warn: #aa6326;
+  --radius: 8px;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: var(--page);
+  font-size: 14px;
 }
 
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select { font: inherit; }
+[hidden] { display: none !important; }
+.wrap-anywhere { overflow-wrap: anywhere; }
 
-.metric-row{margin:14px 0}.metric-row>div:first-child{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11px;margin-bottom:7px;color:#788596}
-.metric-row strong{color:#374258;font-size:12px;font-weight:650}
-.metric-track{height:7px;border-radius:7px;background:#edf1f6;overflow:hidden}
-.metric-track span{height:100%;width:0;display:block;border-radius:7px;background:linear-gradient(90deg,#318bba,#31b9a6);transition:width .35s}
-.metric-uptime{color:#79869a!important;margin:9px 0 0!important}
-.auth-toggle{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:650;margin:12px 0;color:#32405b}
-.auth-toggle input{width:17px!important;height:17px;accent-color:#2f7259}
-.auth-caption{display:block;font-size:11px;color:#8592a3;margin:10px 0 7px}
-.auth-warning{padding:9px 10px;border-radius:8px;background:#fff6ed;color:#aa6326!important;font-size:11px!important}
-#authSave{margin:8px 0 0;padding:9px 12px;border:1px solid #dee4eb;border-radius:8px;background:#f7f9fb;color:#374558;cursor:pointer}
-#authSave:hover{background:#edf2f7}
+/* ---- buttons ---------------------------------------------------------------- */
 
-img.brand-mark{object-fit:contain;background:transparent;box-shadow:none;border:0} #apkFields[hidden],#apkFile[hidden]{display:none} #apkProgress{overflow-wrap:anywhere;margin-top:8px}
+button { cursor: pointer; transition: background .12s ease, border-color .12s ease; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
 
-.app-row{display:grid;grid-template-columns:minmax(0,1fr) 32px;align-items:center;border-bottom:1px solid var(--line)}
-.app-row .app-item{border:0}.app-more{border:0;background:transparent;font-size:20px;color:#67717d;min-height:40px}.app-menu{grid-column:1/-1;padding:5px}.app-menu[hidden]{display:none}.app-menu button{width:100%;padding:8px;border:1px solid #f4c7cb;border-radius:8px;color:#a73542;background:#fff7f7}
+/* One set of variants used by every panel and the dialog. */
+.light, .primary, .danger, .btn-group button, .gesture-row button {
+  border-radius: var(--radius);
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.light, .btn-group button, .gesture-row button {
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  color: #333d4b;
+}
+.light:hover:not(:disabled), .btn-group button:hover:not(:disabled), .gesture-row button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.primary { background: var(--ink-strong); color: #fff; border: 1px solid var(--ink-strong); }
+.primary:hover:not(:disabled) { background: #414852; }
+.danger { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger-line); }
+.danger:hover:not(:disabled) { background: #ffe6e8; }
 
-/* A compact desktop rail and mobile horizontal navigation, no long stack. */
-.page-shell{display:grid;grid-template-columns:132px minmax(0,1fr);gap:16px;align-items:start}
-.view-nav{display:flex;flex-direction:column;position:sticky;top:16px;gap:6px;padding:9px;background:#fff;border:1px solid var(--line);border-radius:12px}
-.view-nav button{white-space:nowrap;text-align:left;border:0;border-radius:8px;background:transparent;padding:12px 10px;font-weight:600;font-size:13px;color:#687789}
-.view-nav button[aria-current="page"]{background:#edf1f6;color:#262c35}
-.workspace:not(.view-desktop){display:block;max-width:1000px;width:100%}
-.workspace:not(.view-desktop) .desktop-col{display:none}
-.workspace .sidebar>[data-panel]{display:none}
-.view-desktop .sidebar>[data-panel="apps"]:first-child,.view-apps .sidebar>[data-panel="apps"],.view-network .sidebar>[data-panel="network"],.view-status .sidebar>[data-panel="status"],.view-settings .sidebar>[data-panel="settings"]{display:block}
-.workspace:not(.view-desktop) .sidebar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
-.view-network .sidebar{grid-template-columns:minmax(0,1fr)!important}
-.workspace:not(.view-desktop) .sidebar .panel{margin-bottom:0}
-@media(max-width:1000px){.page-shell{display:block}.view-nav{z-index:4;top:0;flex-direction:row;overflow:auto;margin-bottom:12px;padding:6px}.view-nav button{flex:1;text-align:center;padding:10px 9px}.workspace.view-desktop{grid-template-columns:1fr}.workspace.view-desktop .sidebar{display:none}}
-@media(max-width:600px){.workspace:not(.view-desktop) .sidebar{grid-template-columns:1fr}.view-nav button{font-size:12px;padding:10px 8px}.screen-frame{min-height:240px}.screen-frame img{max-height:65vh}}
+.small-button {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 10px;
+  color: #57606f;
+  font-size: 12px;
+}
+.small-button:hover:not(:disabled) { background: var(--surface-hover); }
+.icon-button {
+  width: 33px; height: 33px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  display: grid; place-items: center;
+}
+.icon-button:hover { background: var(--surface-hover); }
+.icon-button svg { width: 16px; height: 16px; }
 
-/* UDP controls use the same visual language and visibility as other panels. */
-#udpFields[hidden],#udpActions[hidden]{display:none}
-#udpPanel button.light{background:#f7f8fa;border:1px solid var(--line);border-radius:8px;padding:9px 12px;color:#333d4b;font-size:12px}
-#udpPanel button.light:hover:not(:disabled){background:#eceff3}
-#udpFields:not([hidden]){display:grid;gap:9px;margin:12px 0}
-#udpPeer{width:100%;padding:10px 11px;border:1px solid var(--line);border-radius:8px;background:#fafbfc;color:#333d4b;font:inherit}
-#udpHint{overflow-wrap:anywhere}
-#udpActions{flex-wrap:wrap;margin-top:12px}
+/* Busy state: a small spinner after the label, kept enabled-looking. */
+button[aria-busy="true"] { cursor: progress; opacity: .8; }
+button[aria-busy="true"]::after {
+  content: "";
+  display: inline-block;
+  width: .85em; height: .85em;
+  margin-left: .45em;
+  vertical-align: -.1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin .7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
 
-/* Shared project modal; native dialog supplies focus trap and inert backdrop. */
-.awd-dialog{box-sizing:border-box;width:min(440px,calc(100% - 32px));max-height:calc(100% - 32px);max-height:calc(100dvh - 32px);overflow:auto;border:1px solid #e2e8f0;border-radius:16px;padding:26px;color:#25334a;background:#fff;box-shadow:0 22px 70px #17203340}
-.awd-dialog::backdrop{background:#17203378;backdrop-filter:blur(2px)}
-.awd-dialog .dialog-symbol{width:44px;height:44px;display:grid;place-items:center;background:#edf3fb;color:#527da8;border-radius:11px;margin-bottom:16px}
-.awd-dialog.destructive .dialog-symbol{background:#fff0f0;color:#bd4651}
-.awd-dialog .dialog-close{position:absolute;top:15px;right:15px;width:32px;height:32px;padding:0;font-size:24px;line-height:1;background:transparent;color:#64748b;border:0}
-.awd-dialog h2{font-size:19px;line-height:1.4;margin:0 0 10px;padding-right:20px}
-.awd-dialog p{font-size:14px;color:#475569;line-height:1.7;margin:0 0 18px;white-space:pre-wrap;overflow-wrap:anywhere}
-.awd-dialog .dialog-target{font-size:13px;line-height:1.5;padding:12px;border:1px solid #e2e8f0;background:#f8fafc;border-radius:9px;overflow-wrap:anywhere;margin-bottom:16px}
-.awd-dialog label{display:block;font-size:13px;font-weight:600;margin-bottom:8px}
-.awd-dialog input{width:100%;padding:11px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#25334a}
-.awd-dialog .dialog-hint{font-size:12px;margin:7px 0 0;color:#64748b}
-.awd-dialog .panel-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:24px;flex-wrap:wrap}
-.awd-dialog button{min-height:40px;border:1px solid #dce2ea;border-radius:9px;padding:10px 16px;font-size:14px;cursor:pointer}
-.awd-dialog .light{background:#fff;color:#334155}
-.awd-dialog .primary{background:#202b40;color:#fff;border-color:#202b40}
-.awd-dialog.destructive .primary{background:#b93f4a;border-color:#b93f4a;color:#fff}
-.awd-dialog button:disabled{opacity:.45;cursor:not-allowed}
-.awd-dialog [hidden]{display:none!important}
-@media(max-width:480px){.awd-dialog{padding:20px}.awd-dialog .panel-actions button{flex:1;min-height:44px}}
+/* ---- layout ---------------------------------------------------------------- */
+
+.app { max-width: 1550px; margin: auto; padding: 22px 25px; }
+.topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 23px; gap: 16px; }
+.identity { display: flex; align-items: center; gap: 14px; }
+.brand-mark { width: 43px; height: 43px; border-radius: 12px; flex: none; }
+img.brand-mark { object-fit: contain; }
+.brand-mark.large { width: 53px; height: 53px; }
+h1 { font-size: 19px; font-weight: 680; letter-spacing: -.4px; margin: 0 0 3px; }
+h2 { font-size: 14px; font-weight: 690; margin: 0; }
+.subtitle, .secondary, .small-muted { color: var(--muted); font-size: 12px; }
+.top-right, .screen-tools, .panel-head, .toolbar, .btn-group, .panel-actions { display: flex; align-items: center; gap: 9px; }
+.top-right .mini { font-size: 12px; color: #667182; }
+.dot { width: 8px; height: 8px; background: #b4b8c1; border-radius: 50%; }
+.dot.ok { background: var(--ok); }
+.version { background: #e9ecf0; padding: 5px 8px; border-radius: 6px; }
+
+.page-shell { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 16px; align-items: start; }
+.view-nav {
+  display: flex; flex-direction: column; gap: 6px;
+  position: sticky; top: 16px;
+  padding: 9px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.view-nav button {
+  white-space: nowrap; text-align: left;
+  border: 0; border-radius: var(--radius);
+  background: transparent;
+  padding: 12px 10px;
+  font-weight: 600; font-size: 13px; color: #687789;
+}
+.view-nav button:hover { background: var(--surface-soft); }
+.view-nav button[aria-current="page"] { background: #edf1f6; color: var(--ink-strong); }
+
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 17px; }
+.desktop-col, .panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  box-shadow: 0 5px 20px #26344506;
+}
+.desktop-col { min-width: 0; padding: 16px; align-self: start; }
+.sidebar { min-width: 0; }
+
+/* One view at a time: the desktop shows the app list beside the screen;
+   other views show their panels in a two-column grid. */
+.workspace:not(.view-desktop) { display: block; max-width: 1000px; width: 100%; }
+.workspace:not(.view-desktop) .desktop-col { display: none; }
+.workspace .sidebar > [data-panel] { display: none; }
+.view-desktop .sidebar > [data-panel="apps"]:first-child,
+.view-apps .sidebar > [data-panel="apps"],
+.view-network .sidebar > [data-panel="network"],
+.view-status .sidebar > [data-panel="status"],
+.view-settings .sidebar > [data-panel="settings"] { display: block; }
+.workspace:not(.view-desktop) .sidebar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.view-network .sidebar { grid-template-columns: minmax(0, 1fr) !important; }
+.workspace:not(.view-desktop) .sidebar .panel { margin-bottom: 0; }
+
+/* ---- remote screen ------------------------------------------------------------ */
+
+.screen-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 15px; }
+.screen-top > div:first-child { display: flex; flex-direction: column; gap: 3px; }
+.screen-top strong { font-weight: 670; }
+.tiny-tag { font-size: 11px; color: #67717d; background: #f1f3f5; padding: 4px 8px; border-radius: 5px; white-space: nowrap; }
+.screen-frame {
+  width: 100%; min-height: 540px;
+  background: #e9edf2;
+  border: 1px solid #e5e8ec;
+  border-radius: 11px;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; position: relative;
+}
+.screen-frame img {
+  display: none;
+  max-width: 100%; max-height: min(72vh, 840px);
+  object-fit: contain;
+  touch-action: none; user-select: none; -webkit-user-drag: none;
+  cursor: crosshair;
+}
+.empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; color: #687789; font-size: 13px; padding: 20px; }
+.empty-state strong { color: #4d5969; font-weight: 620; }
+.screen-icon { font-size: 43px; color: #b5beca; margin-bottom: 8px; }
+.toolbar { justify-content: space-between; margin-top: 14px; flex-wrap: wrap; }
+.btn-group { flex-wrap: wrap; }
+.frame-info { color: var(--muted-soft); font-size: 11px; }
+.gesture-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 10px; padding: 10px 0 2px; border-top: 1px solid var(--line-soft); }
+.gesture-caption { font-size: 11px; color: #8a95a4; margin-right: 3px; }
+.gesture-row button { color: #415066; padding: 8px 13px; }
+
+.desktop-col:fullscreen { width: 100vw; height: 100vh; border-radius: 0; padding: 16px; display: flex; flex-direction: column; overflow: auto; }
+.desktop-col:fullscreen .screen-frame { flex: 1; min-height: 0; max-height: none; }
+.desktop-col:fullscreen .screen-frame img { max-height: calc(100vh - 210px); }
+.desktop-col:fullscreen .toolbar, .desktop-col:fullscreen .gesture-row { flex-shrink: 0; }
+
+/* ---- panels ---------------------------------------------------------------------- */
+
+.panel { padding: 18px; margin-bottom: 15px; }
+.panel-head { justify-content: space-between; margin-bottom: 11px; }
+.panel p { color: #828b9a; font-size: 12px; line-height: 1.65; margin: 3px 0 13px; }
+.panel input, .panel select {
+  width: 100%;
+  padding: 10px 11px;
+  border-radius: var(--radius);
+  border: 1px solid #e3e6ec;
+  background: #fafbfc;
+  color: #333d4b;
+  font-size: 12px;
+}
+.panel input:focus, .panel select:focus { border-color: #9cacc0; outline: none; }
+.panel-actions { flex-wrap: wrap; }
+.muted { color: #909aa8; font-size: 12px; padding: 10px 2px; }
+.info-line { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: #8490a0; }
+.info-line:last-child { border: 0; }
+.info-line b { color: var(--ink-soft); font-weight: 600; word-break: break-all; text-align: right; }
+.release-note { font-size: 12px; color: #57616e; white-space: pre-wrap; padding: 10px; background: #f6f7fa; border-radius: var(--radius); margin-top: 10px; max-height: 200px; overflow: auto; }
+.update-meta { margin: 10px 0 0 !important; }
+.secondary-link { color: #425f82; font-size: 12px; text-decoration: none; }
+.secondary-link:hover { text-decoration: underline; }
+
+/* App list with native labels and icons, package-name fallback. */
+.apps { max-height: 270px; overflow: auto; margin-top: 11px; }
+.app-row { display: grid; grid-template-columns: minmax(0, 1fr) 32px; align-items: center; border-bottom: 1px solid var(--line); }
+.app-item {
+  width: 100%; min-height: 56px;
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 7px;
+  border: 0; background: transparent;
+  text-align: left; color: #353e4c; font-size: 12px;
+}
+.app-item:hover { background: #f6f8fa; }
+.app-avatar { width: 36px; height: 36px; border-radius: 10px; overflow: hidden; background: #edf0f5; color: #53627b; display: grid; place-items: center; font-weight: 700; font-size: 14px; flex: none; }
+.app-icon { width: 100%; height: 100%; object-fit: contain; display: block; }
+.app-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.app-title { font-size: 12.5px; font-weight: 650; overflow-wrap: anywhere; color: #303b4a; }
+.app-package { font-size: 10px; color: #8c97a5; overflow-wrap: anywhere; }
+.app-more { border: 0; background: transparent; font-size: 20px; color: #67717d; min-height: 40px; border-radius: var(--radius); }
+.app-more:hover { background: var(--surface-soft); }
+.app-menu { grid-column: 1 / -1; padding: 5px; }
+.app-menu button { width: 100%; }
+
+/* Device metrics. */
+.metric-row { margin: 14px 0; }
+.metric-row > div:first-child { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; margin-bottom: 7px; color: #788596; }
+.metric-row strong { color: #374258; font-size: 12px; font-weight: 650; }
+.metric-track { height: 7px; border-radius: 7px; background: #edf1f6; overflow: hidden; }
+.metric-track span { height: 100%; width: 0; display: block; border-radius: 7px; background: linear-gradient(90deg, #318bba, #31b9a6); transition: width .35s; }
+.metric-uptime { color: #79869a !important; margin: 9px 0 0 !important; }
+
+/* Toggles, password and warnings. */
+.auth-toggle { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 650; margin: 12px 0; color: #32405b; }
+.auth-toggle input { width: 17px !important; height: 17px; accent-color: #2f7259; }
+.auth-caption { display: block; font-size: 11px; color: #8592a3; margin: 10px 0 7px; }
+.auth-warning { padding: 9px 10px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn) !important; font-size: 11px !important; }
+#authSave, #bootRetry, #bootRefresh, #udpRefresh { margin-top: 4px; }
+#apkProgress { overflow-wrap: anywhere; margin-top: 8px; }
+.vnc-status { font-size: 12px; color: #677586; background: #f5f7fa; border: 1px solid #e7edf4; border-radius: 9px; padding: 11px 12px; margin: 10px 0; line-height: 1.6; }
+
+/* UDP policy. */
+#udpFields:not([hidden]) { display: grid; gap: 9px; margin: 12px 0; }
+#udpHint { overflow-wrap: anywhere; }
+#udpActions { margin-top: 12px; }
+.udp-target { padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.udp-target p { margin: 0 0 6px !important; overflow-wrap: anywhere; }
+
+/* ---- toast and dialog ----------------------------------------------------------- */
+
+#toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+  pointer-events: none;
+  border-radius: 9px; background: #232b36; color: #fff;
+  padding: 11px 16px; max-width: 92vw;
+  font-size: 12px; line-height: 1.5; text-align: center;
+  opacity: 0; transition: opacity .25s;
+  z-index: 20;
+}
+#toast.show { opacity: 1; }
+
+/* Shared project modal; the native dialog supplies focus trapping and an inert backdrop. */
+.awd-dialog {
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(100% - 32px); max-height: calc(100dvh - 32px);
+  overflow: auto;
+  border: 1px solid #e2e8f0; border-radius: 16px;
+  padding: 26px;
+  color: #25334a; background: #fff;
+  box-shadow: 0 22px 70px #17203340;
+}
+.awd-dialog::backdrop { background: #17203378; backdrop-filter: blur(2px); }
+.awd-dialog .dialog-symbol { width: 44px; height: 44px; display: grid; place-items: center; background: #edf3fb; color: #527da8; border-radius: 11px; margin-bottom: 16px; }
+.awd-dialog.destructive .dialog-symbol { background: #fff0f0; color: #bd4651; }
+.awd-dialog .dialog-close { position: absolute; top: 15px; right: 15px; width: 32px; height: 32px; padding: 0; font-size: 24px; line-height: 1; background: transparent; color: #64748b; border: 0; border-radius: var(--radius); }
+.awd-dialog .dialog-close:hover { background: var(--surface-soft); }
+.awd-dialog h2 { font-size: 19px; line-height: 1.4; margin: 0 0 10px; padding-right: 20px; }
+.awd-dialog p { font-size: 14px; color: #475569; line-height: 1.7; margin: 0 0 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.awd-dialog .dialog-target { font-size: 13px; line-height: 1.5; padding: 12px; border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 9px; overflow-wrap: anywhere; margin-bottom: 16px; }
+.awd-dialog label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.awd-dialog input { width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: var(--radius); background: #fff; color: #25334a; }
+.awd-dialog .dialog-hint { font-size: 12px; margin: 7px 0 0; color: #64748b; }
+.awd-dialog .panel-actions { justify-content: flex-end; gap: 10px; margin-top: 24px; }
+.awd-dialog .panel-actions button { min-height: 40px; padding: 10px 16px; font-size: 14px; border-radius: 9px; }
+.awd-dialog .light { background: #fff; color: #334155; border-color: #dce2ea; }
+.awd-dialog .primary { background: #202b40; border-color: #202b40; }
+.awd-dialog.destructive .primary { background: var(--danger); border-color: var(--danger); }
+
+/* ---- login -------------------------------------------------------------------------- */
+
+.login-background { min-height: 100vh; display: grid; place-items: center; background: #f4f5f8; padding: 15px; }
+.login-card { background: #fff; border: 1px solid var(--line); box-shadow: 0 14px 50px #1d2a3d0c; border-radius: 16px; padding: 32px; width: 100%; max-width: 400px; }
+.login-card h1 { font-size: 22px; margin-top: 17px; }
+.login-card p { color: #85909f; font-size: 13px; line-height: 1.7; margin: 8px 0 23px; }
+.login-card label { font-size: 12px; color: #606c7d; display: block; margin-bottom: 9px; }
+.login-card input { width: 100%; padding: 12px; border-radius: 9px; border: 1px solid #dfe4ea; outline: none; }
+.login-card input:focus { border-color: #9cacc0; }
+.login-submit { width: 100%; margin-top: 15px; padding: 12px !important; font-size: 14px !important; }
+.error { min-height: 20px; font-size: 12px; color: #b73333; margin-top: 8px; }
+.login-foot { text-align: center; margin-top: 15px; color: #a4acb5; font-size: 11px; }
+
+/* ---- responsive ------------------------------------------------------------------------ */
+
+@media (max-width: 1100px) {
+  .workspace { grid-template-columns: minmax(0, 1fr) 300px; }
+  .screen-frame { min-height: 430px; }
+}
+@media (max-width: 1000px) {
+  .page-shell { display: block; }
+  .view-nav { z-index: 4; top: 0; flex-direction: row; overflow-x: auto; margin-bottom: 12px; padding: 6px; }
+  .view-nav button { flex: 1; text-align: center; padding: 10px 9px; }
+  .workspace.view-desktop { grid-template-columns: 1fr; }
+  .workspace.view-desktop .sidebar { display: none; }
+}
+@media (max-width: 850px) {
+  .screen-frame { min-height: 340px; }
+}
+@media (max-width: 600px) {
+  .workspace:not(.view-desktop) .sidebar { grid-template-columns: 1fr; }
+  .view-nav button { font-size: 12px; padding: 10px 8px; }
+  .screen-frame { min-height: 240px; }
+  .screen-frame img { max-height: 65vh; }
+}
+@media (max-width: 520px) {
+  .app { padding: 15px 10px; }
+  .topbar { margin-bottom: 16px; }
+  .top-right .mini:not(.version) { display: none; }
+  .identity { gap: 9px; }
+  .brand-mark { width: 38px; height: 38px; }
+  h1 { font-size: 16px; }
+  .screen-top { align-items: flex-start; }
+  .tiny-tag { display: none; }
+  .panel { margin-bottom: 12px; }
+  .desktop-col { padding: 11px; }
+  .btn-group button { flex: 1; }
+  .toolbar { display: block; }
+  .frame-info { margin-top: 10px; }
+  .gesture-row { justify-content: space-between; }
+  .gesture-caption { width: 100%; }
+  .gesture-row button { flex: 1; min-width: 62px; }
+  .power-actions button { flex: 1; }
+  .desktop-col:fullscreen { padding: 9px; }
+  .login-card { padding: 25px; }
+  .awd-dialog { padding: 20px; }
+  .awd-dialog .panel-actions button { flex: 1; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

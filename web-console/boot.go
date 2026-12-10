@@ -87,13 +87,13 @@ func bootPackagePath() string {
 	}
 	return path
 }
-func bootPrepared(state string) bool {
+func bootPrepared(state string) bool { return bootPreparedAt(state, bootPackagePath()) }
+
+// bootPreparedAt checks the setup marker against an already resolved package
+// path, so a status read runs the package manager once instead of twice.
+func bootPreparedAt(state, path string) bool {
 	b, err := os.ReadFile(filepath.Join(state, "boot-helper.ready"))
-	if err != nil {
-		return false
-	}
-	path := bootPackagePath()
-	return path != "" && strings.TrimSpace(string(b)) == path
+	return err == nil && path != "" && strings.TrimSpace(string(b)) == path
 }
 func bootID() string {
 	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
@@ -127,7 +127,8 @@ func getBootStatus(state string) (bootStatus, error) {
 		return bootStatus{}, err
 	}
 	rootConfigured := magiskBootConfigured(state)
-	status := bootStatus{RootReason: c.RootReason, Fallback: c.Fallback, Method: c.Method, RootConfigured: rootConfigured, RootCleanup: magiskBootTracked(state), Enabled: c.Enabled, Pending: c.Pending, Installed: bootPackagePath() != "", Prepared: bootPrepared(state), Address: c.Address}
+	packagePath := bootPackagePath()
+	status := bootStatus{RootReason: c.RootReason, Fallback: c.Fallback, Method: c.Method, RootConfigured: rootConfigured, RootCleanup: magiskBootTracked(state), Enabled: c.Enabled, Pending: c.Pending, Installed: packagePath != "", Prepared: bootPreparedAt(state, packagePath), Address: c.Address}
 	if c.Method == "magisk" {
 		status.Prepared = rootConfigured
 	}
@@ -249,7 +250,7 @@ func autoBootEnableWith(state string, force bool, root func(string) (bootStatus,
 		next.Fallback = true
 		next.RootReason = rootErr.Error()
 		if len(next.RootReason) > 1024 {
-			next.RootReason = next.RootReason[:1024]
+			next.RootReason = truncateUTF8(next.RootReason, 1024)
 		}
 		if old.Method != "adb" {
 			next.Enabled = false

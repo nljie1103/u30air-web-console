@@ -271,13 +271,7 @@ func udpInterface(addr string) string {
 		if !udpIfaceRE.MatchString(i.Name) || i.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		bad := false
-		for _, p := range []string{"rmnet", "ccmni", "pdp", "wwan", "tun", "tap", "ppp", "ipsec", "vti"} {
-			if strings.HasPrefix(strings.ToLower(i.Name), p) {
-				bad = true
-			}
-		}
-		if bad {
+		if wanOrTunnelInterface(i.Name) {
 			continue
 		}
 		as, e := i.Addrs()
@@ -404,16 +398,7 @@ func udpProbe(run udpRunner, family, iface string) error {
 	}
 	return fmt.Errorf("%s MAC 匹配能力无法确认：%w", family, e)
 }
-func udpVersionSupported(v string) bool {
-	p := strings.Split(v, ".")
-	if len(p) != 3 {
-		return false
-	}
-	a, e := strconv.Atoi(p[0])
-	b, e2 := strconv.Atoi(p[1])
-	c, e3 := strconv.Atoi(p[2])
-	return e == nil && e2 == nil && e3 == nil && (a > 3 || a == 3 && (b > 0 || b == 0 && c >= 4))
-}
+func udpVersionSupported(v string) bool { return versionAtLeast(v, 3, 0, 4) }
 func udpSame(a, b []udpTarget) bool {
 	if len(a) != len(b) {
 		return false
@@ -732,19 +717,17 @@ func restoreUDPOnStart(state, addr string) error {
 	return e
 }
 func cleanupUDPOnUninstall(state string) error {
-	cfg, e := readUDPConfig(state)
-	if e != nil {
+	// A corrupt policy file must stop the uninstall rather than be skipped.
+	if _, e := readUDPConfig(state); e != nil {
 		return e
 	}
-	if _, e = os.Stat(filepath.Join(state, udpFile)); os.IsNotExist(e) {
+	if _, e := os.Stat(filepath.Join(state, udpFile)); os.IsNotExist(e) {
 		return nil
-	}
-	if e != nil {
+	} else if e != nil {
 		return e
 	}
 	// Even an empty config may coexist with stale rules after interruption.
-	_ = cfg
-	_, e = changeUDP(state, "", udpRequest{Action: "clear"}, udpRunnerFor(state))
+	_, e := changeUDP(state, "", udpRequest{Action: "clear"}, udpRunnerFor(state))
 	return e
 }
 

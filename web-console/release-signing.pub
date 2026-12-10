@@ -1,0 +1,13 @@
+# Ed25519 release-signing public keys: one base64-encoded 32-byte key per line.
+#
+# When at least one key is listed, both the on-device updater and the Windows
+# manager only install a release whose android-web-desktop-arm64.zip.sig
+# verifies against one of these keys, and the release workflow refuses to
+# publish without a signature. With no key listed, updates are checked against
+# the GitHub-reported SHA-256 digest only (the v3.0 behaviour).
+#
+# One-time setup (keep the private key offline and out of the repository):
+#   openssl genpkey -algorithm ED25519 -out awd-release.pem
+#   openssl pkey -in awd-release.pem -pubout -outform DER | tail -c 32 | base64
+# Put the printed public key on its own line below, and store the full
+# contents of awd-release.pem as the AWD_RELEASE_SIGNING_KEY repository secret.

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"errors"
 	"sync"
 )
@@ -10,7 +9,6 @@ type authState struct {
 	mu       sync.RWMutex
 	disabled bool
 	password string
-	secret   []byte
 }
 
 func (a *app) authEnabled() bool {
@@ -26,11 +24,6 @@ func (a *app) currentPassword() string {
 		return a.auth.password
 	}
 	return a.password // compatibility for tests and previous initial config
-}
-
-func (a *app) checkPassword(submitted string) bool {
-	stored := a.currentPassword()
-	return len(submitted) == len(stored) && subtle.ConstantTimeCompare([]byte(submitted), []byte(stored)) == 1
 }
 
 func (a *app) setAuthConfig(enabled bool, newPassword string) error {
@@ -57,6 +50,6 @@ func (a *app) setAuthConfig(enabled bool, newPassword string) error {
 	}
 	a.auth.password = cfg.Password
 	a.auth.disabled = !enabled
-	a.auth.secret = randomBytes(32) // invalidate existing cookies after every change
+	a.sessions.revokeAll() // every password setting change signs all browsers out
 	return nil
 }

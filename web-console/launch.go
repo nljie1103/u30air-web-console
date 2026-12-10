@@ -86,7 +86,7 @@ func firstAndroidError(output string) string {
 			if strings.Contains(strings.ToLower(line), strings.ToLower(fragment)) {
 				line = strings.TrimSpace(line)
 				if len(line) > 280 {
-					return line[:280] + "…"
+					return truncateUTF8(line, 280) + "…"
 				}
 				return line
 			}
@@ -98,7 +98,7 @@ func firstAndroidError(output string) string {
 			continue
 		}
 		if len(line) > 280 {
-			return line[:280] + "…"
+			return truncateUTF8(line, 280) + "…"
 		}
 		return line
 	}
@@ -125,8 +125,8 @@ func uninstallUserApp(ctx context.Context, pkg string, run androidCommand) error
 		return fmt.Errorf("仅允许卸载当前用户安装的应用")
 	}
 	out, e = run(ctx, "/system/bin/pm", "uninstall", "--user", "0", pkg)
-	if e != nil || strings.TrimSpace(out) != "Success" {
-		return fmt.Errorf("Android 卸载未成功：%s (%v)", out, e)
+	if e != nil || !pmSucceeded(out) {
+		return fmt.Errorf("Android 卸载未成功：%s (%v)", truncateUTF8(out, 600), e)
 	}
 	return nil
 }

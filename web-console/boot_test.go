@@ -34,7 +34,7 @@ func TestBootDefaultsOffAndRequiresSetup(t *testing.T) {
 
 func TestBootAPIAuthorizationAndSharedConfig(t *testing.T) {
 	state := t.TempDir()
-	a := &app{addr: "192.168.0.1:8765", state: state, password: "test", secret: randomBytes(32)}
+	a := &app{addr: "192.168.0.1:8765", state: state, password: "test"}
 	handler := a.handler()
 	request := func(method, body, cookie, origin string, header bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://"+a.addr+"/api/boot/config", strings.NewReader(body))

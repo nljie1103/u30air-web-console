@@ -54,12 +54,12 @@
 | Windows 管理器 | Windows 10 / 11 x64；使用系统 Microsoft WebView2，缺失时可下载安装 |
 | Android 设备端 | ARM64、已授权的 ADB Shell、设备上的私有局域网 IPv4 |
 | 浏览器 | 能访问设备局域网地址的现代浏览器 |
-| 网络 | 初次下载 ADB、在线更新及链接安装 APK 需要互联网 |
+| 网络 | 初次下载 ADB、在线更新及链接安装 APK 需要互联网；网页端在线更新和链接安装还要求设备能解析域名（随身 WiFi 通常自带 DNS，普通手机和模拟器可能没有，此时改用 Windows 管理器或上传 APK） |
 
 已在中兴 U30 Air（Android 13、ARM64）上验证过项目的基础远程桌面功能。其他型号须满足上述条件，具体权限与兼容性取决于系统固件；当前设备端未提供 32 位 ARM 或 x86 二进制。
 
 > [!IMPORTANT]
-> 本项目的 8765 控制台使用 HTTP，仅应在可信局域网使用，不应映射至公网。关闭访问密码后，所有能访问管理地址的用户都可控制设备；网页 APK 安装开关并不替代身份认证。危险设备操作确认框显示原设备序列号；设备离线或切换会取消操作。首次部署需要正常授权 ADB，核心功能不主动请求 Root；部分电源、安装及系统操作仍可能受到固件权限限制。
+> 8765 控制台默认使用 HTTP，仅应在可信局域网使用，不应映射至公网。访问密码可选：关闭后，所有能访问管理地址的用户都可控制设备；网页 APK 安装开关并不替代身份认证。首次部署需要正常授权 ADB，核心功能不主动请求 Root；部分电源、安装及系统操作仍可能受到固件权限限制。
 
 ---
 
@@ -103,7 +103,7 @@ bash installer/install_linux_mac.sh
 | 8765 · 设备下载并安装 | Android 设备网络 | Android 包管理器 |
 | 8765 · 上传本地 APK | 浏览器已有文件 | Android 包管理器 |
 
-Windows 中进入「应用管理 → APK 安装器」。网页端先启用「APK 安装器」中的独立开关，再输入 HTTPS 下载直链或上传文件。
+Windows 中进入「应用管理 → APK 安装器」。网页端先启用「APK 安装器」中的独立开关，再输入 HTTPS 下载直链或上传文件。网页安装期间远程画面和点击仍可继续使用；此时部署、在线更新和设置修改会提示「设备正在维护」，安装结束后再操作即可。
 
 > [!NOTE]
 > 当前支持不超过 128 MiB 的普通单文件 APK。直链需使用 HTTPS（443 端口）；设备下载不允许访问私有及保留地址。如果设备不能访问 GitHub，请改用电脑下载或浏览器上传。APK 需与设备系统、架构及已安装应用签名匹配。不会自动卸载旧应用，也不直接支持 XAPK、APKS、APKM 或 GitHub Release 页面解析。
@@ -114,9 +114,9 @@ Windows 中进入「应用管理 → APK 安装器」。网页端先启用「APK
 
 ### 远程桌面
 
-应用名称和图标优先通过 Android PackageManager 获取；系统不支持辅助组件时回退到 APK 资源表解析，仍无法读取时显示字母占位。辅助组件随服务二进制内置，不额外安装应用或申请 Root。
+页面提供自动刷新截图、点击、手势、全屏以及返回、主页、最近任务、唤醒和熄屏。连续点击会排队按顺序发送到设备，不会因上一次操作尚未完成而丢失。多个浏览器同时观看时共享同一次截图；浏览器标签页切到后台时暂停刷新，回到前台立即恢复；设备暂时无法截图时自动放慢重试频率。
 
-页面提供自动刷新截图、点击、手势、全屏以及返回、主页、最近任务、唤醒和熄屏。独立 noVNC 为可选外部服务，不随本项目安装。
+应用名称和图标优先通过 Android PackageManager 获取；系统不支持辅助组件时回退到 APK 资源表解析，仍无法读取时显示字母占位。辅助组件随服务二进制内置，不额外安装应用或申请 Root。独立 noVNC 为可选外部服务，不随本项目安装。
 
 <details>
 <summary><strong>中兴 U30 Air 桌面操作</strong></summary>
@@ -127,9 +127,13 @@ Windows 中进入「应用管理 → APK 安装器」。网页端先启用「APK
 
 ### 访问设置
 
-首次安装可选择免密码，开启时允许自定义任意非空密码。后续可在 Windows「部署与更新」或网页「访问密码」中修改。密码变更会使旧网页登录会话失效。密码登录设有共享失败尝试预算，连续失败后需短暂等待，不限制用户自选非空密码。
+首次安装可选择免密码，开启时允许自定义任意非空密码，不设长度或字符规则。后续可在 Windows「部署与更新」或网页「访问密码」中修改。
 
-网页端重启及关机需要确认。设备彻底关机后热点也会断开，不能依靠网页重新开机。
+- **会话：** 登录会话保存在设备服务内存中，有效期 24 小时。退出登录立即作废该会话；修改密码设置会让其他浏览器全部退出，当前操作者保持登录。设备服务重启或更新后需要重新登录。
+- **登录限速：** 同一来源连续输错 5 次后暂停 30 秒，再次触发时等待时间逐次加倍，最长 10 分钟；限速只针对出错的来源，不影响局域网中其他设备登录。
+- **HTTPS（可选）：** 服务本身监听 HTTP。若在前面放置自行配置的 HTTPS 反向代理，并保持相同的主机地址与端口，登录 Cookie 会自动带上 Secure 标记。
+
+网页端重启及关机需要输入确认。设备彻底关机后热点也会断开，不能依靠网页重新开机。
 
 ### 客户端 UDP 限制（可选）
 
@@ -142,9 +146,9 @@ Windows 中进入「应用管理 → APK 安装器」。网页端先启用「APK
 
 ### 应用与界面
 
-网页和 Windows 管理器的项目内确认、危险操作及输入弹窗均使用统一界面。系统文件选择和 Android 自身授权提示仍由操作系统提供。
+网页和 Windows 管理器的项目内确认、危险操作及输入弹窗均使用统一界面，进行中的按钮显示加载状态。系统文件选择和 Android 自身授权提示仍由操作系统提供。
 
-网页使用左侧功能分类栏，移动端改为顶部横向分类。普通应用支持长按、右键或「⋯」菜单卸载；系统应用不通过网页卸载。Windows 读取真实 Android 应用名称和图标，并在无法读取时保留包名。正式独立 EXE 内置轻量图标读取组件，未部署网页服务也可尝试获取图标。Windows「部署与更新」分为安装与更新、服务设置、网络隐私。
+网页使用左侧功能分类栏，移动端改为顶部横向分类。普通应用支持长按、右键或「⋯」菜单卸载；系统应用不通过网页卸载。Windows 读取真实 Android 应用名称和图标，并在无法读取时保留包名。
 
 ### 设备开机自启
 
@@ -157,10 +161,22 @@ Windows 中进入「应用管理 → APK 安装器」。网页端先启用「APK
 > [!IMPORTANT]
 > 不自动 Root、不修改系统调试设置、不改变网页认证配置。普通方式依赖开机广播及本机 ADB（127.0.0.1:5555）；Root 方式需要兼容的 Magisk 降权能力。仅安装 Magisk APK 不等于具备可用 Root。真实开机恢复需对应设备重启验证。
 
+---
 
-### 升级与卸载
+## 🔁 更新、校验与卸载
 
-通过 Windows「部署与更新」或 8765「检查更新」获取 GitHub 最新版。更新包使用 HTTPS 与 SHA256 校验；Windows 和网页的更新流程具有健康检查及恢复机制。由旧版本升级至 v3 时，推荐通过 Windows 管理器或命令行部署，以完整应用新版事务与启动脚本。
+通过 Windows「部署与更新」或 8765「检查更新」获取 GitHub 最新版。网页端的检查结果缓存 2 分钟，并使用条件请求，避免共享出口 IP 触发 GitHub 访问频率限制；GitHub 暂时无法访问时显示上次检查结果并注明时间。安装时只接受你刚刚确认的版本，若最新版本已变化会提示重新检查；服务重启后网页等待新版本就绪再自动刷新，失败时自动回滚到原版本。
+
+| 校验 | 说明 |
+|:---|:---|
+| HTTPS 与下载来源 | 只从本仓库 Release 的 `github.com` 下载地址获取安装包 |
+| SHA256 | 与 GitHub Release 提供的摘要比对，不一致则停止安装 |
+| Ed25519 签名（可选） | `web-console/release-signing.pub` 中列出公钥后，设备端与 Windows 管理器只安装附带有效 `.zip.sig` 签名的版本，CI 也拒绝发布未签名版本 |
+
+> [!NOTE]
+> 本版本已具备签名校验能力，但仓库中尚未登记公钥，因此当前发布仍只依靠 HTTPS 与 SHA256。启用方法见 `release-signing.pub` 文件内说明：生成密钥、把公钥写入该文件、把私钥保存为仓库 Secret `AWD_RELEASE_SIGNING_KEY`。登记公钥后的版本才会强制校验后续更新。
+
+由旧版本升级至 v3 时，推荐通过 Windows 管理器或命令行部署，以完整应用新版事务与启动脚本。
 
 > [!WARNING]
 > 卸载网页服务会删除本项目的设备端配置、密码、版本文件与日志，不会自动卸载其他 Android 应用。系统组件停用可能影响设备正常使用，操作前应核实用途。
@@ -183,7 +199,7 @@ flowchart LR
 | 桌面界面 | Vue 3 / TypeScript / Lucide | shadcn 风格交互组件 |
 | 桌面后端 | Python / 私有进程管道 / ADB | 设备管理与部署 |
 | Android 服务 | Go / ARM64 | HTTP 接口、截图、系统调用 |
-| 网页界面 | HTML / CSS / JavaScript | 局域网远程控制 |
+| 网页界面 | HTML / CSS / JavaScript | 局域网远程控制，无构建步骤 |
 
 Windows 使用系统 WebView2，不再捆绑 Chromium 或 Qt。管理界面直接加载内置资源，无本机 HTTP 服务，也不启动外部 Edge 浏览器。业务后端随 EXE 提供，无需安装 Python。缺少 WebView2 时会提示下载微软官方运行库；运行库由系统单独管理。
 
@@ -191,21 +207,26 @@ Windows 使用系统 WebView2，不再捆绑 Chromium 或 Qt。管理界面直�
 
 ```text
 .
-├── .github/workflows/       # CI 与 Release
-├── installer/              # Windows 客户端
-│   ├── frontend/           # Vue 3 界面
-│   ├── host/               # Wails / WebView2 窗口
-│   ├── worker.py           # 私有进程管道后端
-│   ├── assets/             # 应用图标
-│   ├── apk.py              # APK 下载与安装
-│   ├── bridge.py           # 业务接口
-│   └── tests/              # 客户端回归测试
-├── web-console/            # Android 网页服务
-│   ├── web/                # 控制台界面
-│   ├── deploy/             # 安装脚本
-│   ├── apk.go              # 设备端 APK 安装
-│   ├── native-icons/       # Android 图标渲染辅助组件
-│   └── version.json        # 发布版本及说明
+├── .github/                 # CI、Release 与依赖更新配置
+├── installer/               # Windows 客户端
+│   ├── frontend/            # Vue 3 界面
+│   ├── host/                # Wails / WebView2 窗口
+│   ├── worker.py            # 私有进程管道后端
+│   ├── deployment.py        # 下载、校验与设备部署
+│   ├── release_signing.py   # 发布签名校验（无第三方依赖）
+│   └── tests/               # 客户端回归测试
+├── web-console/             # Android 网页服务
+│   ├── main.go              # 启动参数与服务入口
+│   ├── server.go            # 路由、会话与请求校验
+│   ├── device_api.go        # 屏幕、输入、应用与更新接口
+│   ├── release.go           # Release 缓存、下载与签名
+│   ├── transaction.go       # 设备端部署事务与回滚
+│   ├── web/                 # 控制台界面
+│   ├── deploy/              # 安装与启停脚本
+│   ├── native-icons/        # Android 图标渲染辅助组件
+│   ├── boot-helper/         # 开机自启辅助 APK 源码
+│   ├── release-signing.pub  # 可信发布公钥列表
+│   └── version.json         # 发布版本及说明
 ├── .gitignore
 └── README.md
 ```
@@ -220,10 +241,11 @@ Windows 使用系统 WebView2，不再捆绑 Chromium 或 Qt。管理界面直�
 | Windows 官方 ADB | 同目录 platform-tools/ 或独立版本目录 |
 | Android 服务 | /data/local/tmp/android-web-desktop/ |
 | Android 密码及安装开关 | 设备端服务目录下的 auth.json、password.txt、apk-install.enabled |
-| 设备日志 | 设备端 server.log；Windows 运行日志保留在当前会话 |
+| 登录会话 | 仅在设备服务内存中，服务重启后清空 |
+| 设备日志 | 设备端 server.log、update.log；Windows 运行日志保留在当前会话 |
 | 下载与上传 APK | 临时文件，正常完成或失败后清理 |
 
-备份设备端配置时应妥善保管密码文件；本项目没有外部数据库。
+password.txt 是首次安装生成的初始口令；在界面中设置过密码后，以 auth.json 为准。备份设备端配置时应妥善保管这两个文件；本项目没有外部数据库。
 
 ---
 
@@ -248,13 +270,13 @@ $env:GOARCH = "arm64"
 $env:CGO_ENABLED = "0"
 Push-Location web-console
 try {
-    go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go boot.go boot_magisk.go udp_policy.go
+    go build -trimpath -ldflags "-s -w" -o ../installer/build/awd-maintenance maintenance_tool.go device_job.go transaction.go cli_deploy.go service.go auth_config.go boot.go boot_magisk.go udp_policy.go util.go
     if ($LASTEXITCODE -ne 0) { throw "Android maintenance helper build failed" }
 } finally {
     Pop-Location
     Remove-Item Env:GOOS,Env:GOARCH -ErrorAction SilentlyContinue
 }
-python -m PyInstaller --add-data "web-console/boot-helper/awd-boot-helper.apk:." --add-data "installer/build/awd-maintenance:." --onefile --console --name worker --distpath installer/host/build installer/worker.py
+python -m PyInstaller --add-data "web-console/boot-helper/awd-boot-helper.apk:." --add-data "installer/build/awd-maintenance:." --add-data "web-console/release-signing.pub:." --onefile --console --name worker --distpath installer/host/build installer/worker.py
 Set-Location installer/host
 go run ./resources
 $env:CGO_ENABLED = "0"
@@ -281,9 +303,20 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags nativeicons -trimpath -ldfl
 
 </details>
 
-开机辅助 APK 使用离线签名，公开 APK 仅作为必要的发行输入保留；CI 使用 Android SDK 34、Java 21 重新编译并逐字节验证 DEX 与清单，同时校验签名证书。维护者更新 APK 时须使用同一专用签名密钥，密钥不进入仓库。
+### 🧪 测试与持续集成
 
-正式版本由 GitHub Actions 构建，并执行前端交互、WebView2 窗口、ADB、Go 并发及版本一致性测试。
+| 范围 | 命令 |
+|:---|:---|
+| Go 服务（含竞态检测） | `cd web-console && go test -race ./...` |
+| Python 后端与设备事务 | `python -m unittest discover -s installer/tests -p "test_manager_*.py"` |
+| 网页控制台浏览器测试 | `npm ci --prefix web-console/tests && node web-console/tests/e2e.mjs` |
+| Windows 界面浏览器测试 | `npm run build --prefix installer/frontend && node installer/frontend/tests/e2e.mjs` |
+
+浏览器测试需要本机 Chrome、Edge 或 Chromium，可用 `AWD_BROWSER_PATH` 指定路径。设备事务测试会启动真实进程，需要一个已分配给本机的私有 IPv4；默认路由没有私有地址时，可用 `AWD_TEST_LAN_IP` 指定。
+
+GitHub Actions 对每次推送和 Pull Request 先运行格式检查、`go vet`、全部测试、`govulncheck` 与 npm 安全审计，通过后才构建 Android 安装包和 Windows 客户端；只有 main 分支会创建 Release。所有 Action 固定到提交哈希，依赖更新由 Dependabot 每周提出。
+
+开机辅助 APK 使用离线签名，公开 APK 仅作为必要的发行输入保留；CI 使用 Android SDK 34、Java 21 重新编译并逐字节验证 DEX 与清单，同时校验签名证书。维护者更新 APK 时须使用同一专用签名密钥，密钥不进入仓库。
 
 维护事务采用设备端独立暂存目录及排他锁。遇到设备连接中断或恢复标记时，请勿重复安装或手动删除备份。v3.0.0 及更早的客户端和 CLI 不具备新版互斥协议，禁止与新版同时执行维护。新版会在检查到旧共享暂存或备份时拒绝写入并保留原文件；无法限制已授权的旧 ADB 程序直接写入设备文件。请使用同版本或支持设备事务协议的管理器。查看 [构建记录](https://github.com/nljie1103/u30air-web-console/actions) 与 [更新记录](https://github.com/nljie1103/u30air-web-console/releases)。
 

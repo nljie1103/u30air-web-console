@@ -7,10 +7,10 @@ __pycache__/
 build/
 *.spec
 
-web-console/tests/node_modules/
+web-console/tests/node_modules
 
 # Windows Vue 3 production bundle and local npm dependencies
-installer/frontend/node_modules/
+installer/frontend/node_modules
 installer/frontend/dist/
 
 # Generated Windows resource object

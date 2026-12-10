@@ -36,7 +36,7 @@ func TestAPKPublicURL(t *testing.T) {
 
 func TestAPKInstallAuthorizationAndLocalUpload(t *testing.T) {
 	state := t.TempDir()
-	a := &app{addr: "192.168.0.1:8765", state: state, password: "secret", secret: randomBytes(32)}
+	a := &app{addr: "192.168.0.1:8765", state: state, password: "secret"}
 	handler := a.handler()
 	request := func(path, method, kind string, body io.Reader, auth bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://"+a.addr+path, body)

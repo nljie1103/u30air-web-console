@@ -20,7 +20,7 @@ func TestVersionCompare(t *testing.T) {
 		{"2.0.0", "1.0.1", true}, {"2.0.0", "2.0.0", false},
 		{"2.1.0", "2.0.99", true}, {"1.9.9", "2.0.0", false},
 	} {
-		if got := newer(tt.new, tt.old); got != tt.want {
+		if got := versionNewer(tt.new, tt.old); got != tt.want {
 			t.Fatalf("%s > %s = %v", tt.new, tt.old, got)
 		}
 	}
@@ -49,7 +49,7 @@ func TestZIPPackage(t *testing.T) {
 	}
 }
 func TestProtectedRoutesAndLogin(t *testing.T) {
-	a := &app{addr: "192.168.1.5:8765", password: strings.Repeat("a", 32), secret: randomBytes(32), state: t.TempDir(), httpClient: http.DefaultClient}
+	a := &app{addr: "192.168.1.5:8765", password: strings.Repeat("a", 32), state: t.TempDir(), httpClient: http.DefaultClient}
 	h := a.handler()
 	request := func(method, path string, auth bool, origin string, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://192.168.1.5:8765"+path, strings.NewReader(body))
@@ -72,7 +72,8 @@ func TestProtectedRoutesAndLogin(t *testing.T) {
 			t.Fatalf("%s should reject guest, got %d", p, got)
 		}
 	}
-	if got := request("POST", "/api/control", false, "", "{}").Code; got != 403 {
+	// 401 (not 403) tells the page to show the login form again.
+	if got := request("POST", "/api/control", false, "", "{}").Code; got != 401 {
 		t.Fatalf("control unauthorized: %d", got)
 	}
 	if got := request("GET", "/api/app-info?package=bad%3Bcommand", true, "", "").Code; got != 400 {
@@ -115,7 +116,7 @@ func TestProtectedRoutesAndLogin(t *testing.T) {
 	}
 }
 func TestHostProtection(t *testing.T) {
-	a := &app{addr: "192.168.1.5:8765", secret: randomBytes(32), password: strings.Repeat("a", 32)}
+	a := &app{addr: "192.168.1.5:8765", password: strings.Repeat("a", 32)}
 	r := httptest.NewRequest("GET", "http://evil.example:8765/healthz", nil)
 	w := httptest.NewRecorder()
 	a.handler().ServeHTTP(w, r)

@@ -4,115 +4,20 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-type release struct {
-	Version string
-	Notes   string
-	URL     string
-	Digest  string
-}
-
-func newer(a, b string) bool {
-	parse := func(v string) [3]int {
-		v = strings.TrimPrefix(v, "v")
-		p := strings.Split(v, ".")
-		o := [3]int{}
-		if len(p) != 3 {
-			return o
-		}
-		for i := 0; i < 3; i++ {
-			o[i], _ = strconv.Atoi(p[i])
-		}
-		return o
-	}
-	x, y := parse(a), parse(b)
-	for i := 0; i < 3; i++ {
-		if x[i] > y[i] {
-			return true
-		}
-		if x[i] < y[i] {
-			return false
-		}
-	}
-	return false
-}
-func fetchRelease(ctx context.Context, c *http.Client) (release, error) {
-	u := "https://api.github.com/repos/" + repo + "/releases/latest"
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
-	if err != nil {
-		return release{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "Android-Web-Desktop/"+version)
-	resp, err := c.Do(req)
-	if err != nil {
-		return release{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return release{}, fmt.Errorf("GitHub HTTP %d", resp.StatusCode)
-	}
-	var data struct {
-		Tag    string `json:"tag_name"`
-		Body   string `json:"body"`
-		Assets []struct {
-			Name   string `json:"name"`
-			URL    string `json:"browser_download_url"`
-			Digest string `json:"digest"`
-		} `json:"assets"`
-	}
-	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&data); err != nil {
-		return release{}, err
-	}
-	if !releaseTagRe.MatchString(data.Tag) {
-		return release{}, errors.New("Release 版本号无效")
-	}
-	rel := release{Version: strings.TrimPrefix(data.Tag, "v"), Notes: data.Body}
-	if len(rel.Notes) > 8000 {
-		rel.Notes = rel.Notes[:8000]
-	}
-	for _, asset := range data.Assets {
-		if asset.Name == assetName {
-			rel.URL = asset.URL
-			rel.Digest = asset.Digest
-			break
-		}
-	}
-	if rel.URL == "" {
-		return release{}, errors.New("Release 缺少 Android ARM64 安装包")
-	}
-	parsed, err := url.Parse(rel.URL)
-	if err != nil || parsed.Scheme != "https" || parsed.Host != "github.com" || !strings.HasPrefix(parsed.Path, "/"+repo+"/releases/download/") {
-		return release{}, errors.New("下载来源不合法")
-	}
-	if len(rel.Digest) != 71 || !strings.HasPrefix(rel.Digest, "sha256:") {
-		return release{}, errors.New("缺少安装包 SHA256 摘要")
-	}
-	if _, err := hex.DecodeString(strings.TrimPrefix(rel.Digest, "sha256:")); err != nil {
-		return release{}, errors.New("SHA256 摘要格式不正确")
-	}
-	return rel, nil
-}
 func unpackBinary(data []byte) ([]byte, error) {
 	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -158,30 +63,9 @@ func (a *app) install(ctx context.Context, rel release, request *http.Request) e
 	if err != nil || parent.PID != os.Getpid() || parent.Exe != filepath.Join(a.state, previous) {
 		return errors.New("当前服务身份无法确认，取消更新")
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", rel.URL, nil)
+	b, err := a.fetchVerifiedPackage(ctx, rel)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("User-Agent", "Android-Web-Desktop/"+version)
-	resp, err := a.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("安装包下载失败 (HTTP %d)", resp.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxPackageSize+1))
-	if err != nil {
-		return err
-	}
-	if len(b) > maxPackageSize {
-		return errors.New("安装包超过大小限制")
-	}
-	got := sha256.Sum256(b)
-	want := strings.TrimPrefix(rel.Digest, "sha256:")
-	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(got[:])), []byte(want)) != 1 {
-		return errors.New("SHA256 校验失败")
 	}
 	binary, err := unpackBinary(b)
 	if err != nil {

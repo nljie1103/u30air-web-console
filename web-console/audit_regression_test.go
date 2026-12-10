@@ -94,9 +94,12 @@ func TestMaintenanceLockSurvivesParentClose(t *testing.T) {
 	}
 	req := httptest.NewRequest("POST", "http://"+a.addr+"/api/apk/install", strings.NewReader("{}"))
 	req.Header.Set("X-Desktop-Action", "1")
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: a.cookieValue()})
 	w := httptest.NewRecorder()
 	a.handler().ServeHTTP(w, req)
-	if w.Code != 403 {
+	// An authenticated request is refused with 409 while a helper holds the
+	// inherited maintenance lock.
+	if w.Code != 409 {
 		t.Fatalf("maintenance allowed mutation: %d", w.Code)
 	}
 	if err = child.Wait(); err != nil {

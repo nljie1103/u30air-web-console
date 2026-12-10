@@ -38,13 +38,8 @@ func syncServiceScripts(state string) error {
 		if old, e := os.ReadFile(path); e == nil && bytes.Equal(old, data) {
 			continue
 		}
-		if err = os.WriteFile(path+".sync", data, 0700); err != nil {
-			return err
-		}
-		if err = os.Chmod(path+".sync", 0700); err != nil {
-			return err
-		}
-		if err = os.Rename(path+".sync", path); err != nil {
+		// An interrupted write must never leave a truncated start/stop script.
+		if err = durableWrite(path, data, 0700); err != nil {
 			return err
 		}
 	}
@@ -260,11 +255,48 @@ func lockFile(state, name string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// errMaintenance reports that a deployment, update or settings change owns
+// the device right now.
+var errMaintenance = errors.New("设备正在维护")
+
+// acquireSharedMaintenance takes the maintenance lock in shared mode. Remote
+// input, app actions and read-only status probes use it: they may run in
+// parallel with each other, but never alongside an exclusive holder.
+func acquireSharedMaintenance(state string) (*os.File, error) {
+	if _, err := os.Stat(filepath.Join(state, recoveryFile)); !os.IsNotExist(err) {
+		return nil, errMaintenance
+	}
+	f, err := os.OpenFile(filepath.Join(state, "update.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = unix.Flock(int(f.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+		f.Close()
+		return nil, errMaintenance
+	}
+	return f, nil
+}
+
+// acquireWriteMaintenanceWait is acquireWriteMaintenance that tolerates
+// in-flight shared holders (a tap still being injected) for up to wait, so a
+// settings change is not refused merely because someone is using the screen.
+func acquireWriteMaintenanceWait(state string, wait time.Duration) (*os.File, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		lock, err := acquireWriteMaintenance(state)
+		if err == nil || !errors.Is(err, unix.EWOULDBLOCK) || time.Now().After(deadline) {
+			return lock, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func maintenanceActive(state string) bool {
 	if state == "" {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(state, "deployment-recovery")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(state, recoveryFile)); !os.IsNotExist(err) {
 		return true
 	}
 	f, err := os.OpenFile(filepath.Join(state, "update.lock"), os.O_CREATE|os.O_RDWR, 0600)
@@ -368,16 +400,7 @@ func managedHealthOnce(client *http.Client, state, addr, want string, pid int) b
 }
 
 // 3.0.1 introduces the inherited startup gate and instance-bound readiness.
-func modernService(v string) bool {
-	p := strings.Split(v, ".")
-	if len(p) != 3 {
-		return false
-	}
-	major, e1 := strconv.Atoi(p[0])
-	minor, e2 := strconv.Atoi(p[1])
-	patch, e3 := strconv.Atoi(p[2])
-	return e1 == nil && e2 == nil && e3 == nil && (major > 3 || major == 3 && (minor > 0 || minor == 0 && patch >= 1))
-}
+func modernService(v string) bool { return versionAtLeast(v, 3, 0, 1) }
 
 func inheritedMaintenance(state string, fd uintptr) (*os.File, error) {
 	lock := os.NewFile(fd, "update.lock")

@@ -1,0 +1,16 @@
+version: 2
+# Weekly dependency and security update proposals. Nothing merges on its own;
+# every proposal still has to pass the full CI workflow.
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directories: [/web-console, /installer/host]
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directories: [/installer/frontend, /web-console/tests]
+    schedule:
+      interval: weekly

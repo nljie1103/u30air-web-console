@@ -222,7 +222,7 @@ func TestUDPPolicyForeignAndDrift(t *testing.T) {
 // The public endpoint must never expose an arbitrary command or Root consent.
 func TestUDPPolicyHTTPAuthorizationAndLock(t *testing.T) {
 	state := t.TempDir()
-	a := &app{addr: "192.168.0.1:8765", state: state, password: "test", secret: randomBytes(32)}
+	a := &app{addr: "192.168.0.1:8765", state: state, password: "test"}
 	handler := a.handler()
 	request := func(method, body, cookie, origin string, header bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://"+a.addr+"/api/udp/config", strings.NewReader(body))
@@ -258,7 +258,9 @@ func TestUDPPolicyHTTPAuthorizationAndLock(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if w := request("POST", `{"action":"clear"}`, cookie, "http://"+a.addr, true); w.Code != 403 {
+	// v3.1: a maintenance conflict is reported as 409 with a readable reason,
+	// not as a generic 403.
+	if w := request("POST", `{"action":"clear"}`, cookie, "http://"+a.addr, true); w.Code != 409 {
 		t.Fatal(w.Code)
 	}
 	lock.Close()
@@ -338,7 +340,7 @@ func TestUDPPolicyIsolatedKernel(t *testing.T) {
 
 func TestUDPPasswordFreeRealHandler(t *testing.T) {
 	state, addr := t.TempDir(), testUDPAddress(t)
-	a := &app{addr: addr, state: state, secret: randomBytes(32)}
+	a := &app{addr: addr, state: state}
 	a.auth.disabled = true
 	f := newFakeUDP()
 	handler := a.udpConfigHandler(func(string) udpRunner { return f.run })

@@ -27,6 +27,12 @@ const labels = new Map([
 ]);
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg==', 'base64');
 const calls = [];
+// Same policy as the Go server; inline style attributes are blocked by it.
+const CSP = "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+let screenRequests = 0;
+let healthVersion = '3.0.9';
+let maintenanceAction = '';
+let tapDelay = 0;
 let apkEnabled = false;
 let authEnabled=false;
 let bootState={enabled:false,prepared:false,restored:false,pending:false};
@@ -35,8 +41,8 @@ let listMode="normal";
 
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost');
-  const respond = (code, body, mime = 'application/json') => {
-    res.writeHead(code, { 'Content-Type': mime, 'Cache-Control': 'no-store' });
+  const respond = (code, body, mime = 'application/json', extra = {}) => {
+    res.writeHead(code, { 'Content-Type': mime, 'Cache-Control': 'no-store', 'Content-Security-Policy': CSP, ...extra });
     res.end(Buffer.isBuffer(body) ? body : (typeof body === 'string' ? body : JSON.stringify(body)));
   };
   if (path.pathname === '/assets/app.css') return respond(200, readFileSync(join(root, 'app.css')), 'text/css');
@@ -88,16 +94,27 @@ const server = createServer(async (req, res) => {
     return respond(200, { package: pkg, ...(labels.get(pkg) || { label: pkg, hasIcon: false }) });
   }
   if (path.pathname === '/api/app-icon') return respond(200, png, 'image/png');
-  if (path.pathname === '/api/screen') return respond(200, png, 'image/png');
+  if (path.pathname === '/api/screen') { screenRequests++; return respond(200, png, 'image/png'); }
+  if (path.pathname === '/healthz') return respond(200, { status: 'ok', version: healthVersion });
+  if (path.pathname === '/login-preview') return respond(200, readFileSync(join(root, 'login.html')), 'text/html');
+  if (path.pathname === '/api/login') return respond(429, { error: '登录尝试过多，请 2 秒后重试' }, 'application/json', { 'Retry-After': '2' });
   if (path.pathname === '/api/novnc/status') return respond(200, {
     available: false, url: '', reason: '5800 端口未提供 noVNC 服务，设备上尚未部署独立 VNC 服务与网页代理'
   });
   if (path.pathname === '/api/update/check') return respond(200,{available:true,latest:'3.0.10',notes:'测试更新'});
-  if (path.pathname === '/api/update/apply') {calls.push({action:'update-apply'});return respond(200,{status:'ready'});}
+  if (path.pathname === '/api/update/apply') {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    calls.push({ action: 'update-apply', ...JSON.parse(body || '{}') });
+    healthVersion = '3.0.10';
+    return respond(200, { status: 'restarting', version: '3.0.10' });
+  }
   if (path.pathname === '/api/control') {
     let body = '';
     for await (const chunk of req) body += chunk;
     const command = JSON.parse(body);
+    if (command.action === maintenanceAction) return respond(409, { error: '设备正在维护，请稍后重试' });
+    if (command.action === 'tap' && tapDelay) await new Promise(r => setTimeout(r, tapDelay));
     calls.push(command);
     if ((command.action === 'reboot' && command.confirm !== '重启') ||
         (command.action === 'shutdown' && command.confirm !== '关机')) {
@@ -124,6 +141,8 @@ try {
   const cancel=async()=>{await page.locator('#actionDialogCancel').click();await modal.waitFor({state:'hidden'})};
 
   page.on('pageerror', error => exceptions.push(error.message));
+  const consoleErrors = [];
+  page.on('console', msg => { if (msg.type() === 'error' && /Content Security Policy/i.test(msg.text())) consoleErrors.push(msg.text()); });
   await page.goto('http://127.0.0.1:' + server.address().port + '/', { waitUntil: 'domcontentloaded' });
   await page.getByText('v2rayNG', { exact: true }).waitFor({ timeout: 10000 });
   await page.getByText('Magisk', { exact: true }).waitFor();
@@ -367,6 +386,47 @@ try {
   assert((await page.locator('#appCount').textContent()).includes('仅前 300 个'));
   console.log('PASS package errors, true empty list, truncation and label refresh');
 
+  // Quick taps are queued and all reach the device in order, even when the
+  // device answers slowly (v3.0.x dropped overlapping taps as "forbidden").
+  await view('desktop');
+  await page.waitForFunction(()=>{const img=document.querySelector('#screen');return img.complete&&img.naturalWidth>0});
+  tapDelay = 150;
+  const tapsBefore = calls.filter(c=>c.action==='tap').length;
+  await page.evaluate(()=>{
+    const img=document.querySelector('#screen'), r=img.getBoundingClientRect();
+    for (const f of [0.2,0.4,0.6,0.8]) {
+      const x=r.left+r.width*f, y=r.top+r.height/2, o={clientX:x,clientY:y,isPrimary:true,pointerId:1,bubbles:true};
+      img.dispatchEvent(new PointerEvent('pointerdown',o));
+      img.dispatchEvent(new PointerEvent('pointerup',o));
+    }
+  });
+  const deadline = Date.now()+5000;
+  while (calls.filter(c=>c.action==='tap').length < tapsBefore+4 && Date.now()<deadline) await new Promise(r=>setTimeout(r,50));
+  const taps = calls.filter(c=>c.action==='tap').slice(tapsBefore);
+  assert.equal(taps.length, 4, 'every queued tap must be delivered');
+  assert(taps.every((t,i)=>i===0||t.x===taps[i-1].x||t.x>=taps[i-1].x), 'taps must arrive in order');
+  tapDelay = 0;
+  console.log('PASS queued remote taps are delivered in order');
+
+  // A maintenance conflict shows a clear message instead of "forbidden".
+  maintenanceAction = 'home';
+  await page.locator('button[data-action="home"]').click();
+  await page.waitForFunction(()=>document.querySelector('#toast')?.textContent.includes('设备正在维护'));
+  maintenanceAction = '';
+  console.log('PASS maintenance conflict message');
+
+  // A hidden tab stops polling the screen.
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));});
+  await page.waitForTimeout(400);
+  const hiddenStart = screenRequests;
+  await page.waitForTimeout(3600);
+  assert.equal(screenRequests, hiddenStart, 'hidden tab must not poll screenshots');
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));});
+  const visibleDeadline = Date.now()+3000;
+  while (screenRequests === hiddenStart && Date.now()<visibleDeadline) await new Promise(r=>setTimeout(r,50));
+  assert(screenRequests > hiddenStart, 'screen polling resumes when visible');
+  console.log('PASS screen polling pauses in hidden tabs and resumes');
+
   await page.setViewportSize({width:390,height:600});
   await view('settings');
   await page.locator('#checkUpdate').click();
@@ -377,11 +437,25 @@ try {
   await cancel();
   assert(!calls.some(c=>c.action==='update-apply'));
   await page.locator('#applyUpdate').click();
+  const updateReload=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame(),timeout:20000});
   await accept('安装更新');
   await page.waitForFunction(()=>document.querySelector('#toast')?.textContent.includes('更新已准备就绪'));
-  assert(calls.some(c=>c.action==='update-apply'));
+  assert(calls.some(c=>c.action==='update-apply'&&c.version==='3.0.10'), 'apply must name the version the user confirmed');
+  await updateReload;
+  console.log('PASS update applies the confirmed version and reloads once the new version answers');
   assert.deepEqual(nativeDialogs,[],'No project operation may use browser-native dialogs');
   assert.deepEqual(exceptions, [], 'Frontend script must stay error-free');
+
+  // Login lockout: the server's Retry-After disables the button with a countdown.
+  await page.goto('http://127.0.0.1:' + server.address().port + '/login-preview');
+  await page.locator('#password').fill('wrong');
+  await page.locator('button[type=submit]').click();
+  await page.locator('#loginError').getByText('登录尝试过多').waitFor();
+  assert(await page.locator('button[type=submit]').isDisabled());
+  assert((await page.locator('button[type=submit]').textContent()).includes('请等待'));
+  await page.waitForFunction(()=>!document.querySelector('button[type=submit]').disabled,null,{timeout:5000});
+  console.log('PASS login lockout countdown follows Retry-After');
+  assert.deepEqual(consoleErrors, [], 'No Content-Security-Policy violations');
   console.log('ANDROID_WEB_APPS_E2E_OK');
 } finally {
   if (browser) await browser.close();

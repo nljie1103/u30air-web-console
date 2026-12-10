@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -153,101 +154,96 @@ func (a *app) apkEnabled() bool {
 }
 
 func (a *app) apkRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/api/apk/config", func(w http.ResponseWriter, r *http.Request) {
-		if !a.authed(r) {
-			fail(w, 401, "login required")
-			return
-		}
-		if r.Method == "GET" {
-			respond(w, 200, map[string]bool{"enabled": a.apkEnabled()})
-			return
-		}
-		if !a.validMutation(r) {
-			fail(w, 403, "forbidden")
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, 1024)
-		var in struct{ Enabled *bool }
-		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Enabled == nil {
-			fail(w, 400, "请选择启用或关闭")
-			return
-		}
-		lock, err := acquireWriteMaintenance(a.state)
-		if err != nil {
-			fail(w, 409, "设备正在维护")
-			return
-		}
-		defer lock.Close()
-		if !a.authed(r) {
-			fail(w, 403, "forbidden")
-			return
-		}
-		path := filepath.Join(a.state, "apk-install.enabled")
-		if *in.Enabled {
-			err = os.WriteFile(path, []byte("1"), 0600)
-		} else {
-			err = os.Remove(path)
-			if os.IsNotExist(err) {
-				err = nil
-			}
-		}
-		if err != nil {
-			fail(w, 500, "无法保存安装设置")
-			return
-		}
-		respond(w, 200, map[string]bool{"enabled": *in.Enabled})
-	})
-	mux.HandleFunc("/api/apk/progress", func(w http.ResponseWriter, r *http.Request) {
-		if !a.authed(r) {
-			fail(w, 401, "login required")
-			return
-		}
-		if r.Method != "GET" {
-			fail(w, 405, "method not allowed")
-			return
-		}
+	mux.HandleFunc("GET /api/apk/config", a.get(func(w http.ResponseWriter, r *http.Request) {
+		respond(w, 200, map[string]bool{"enabled": a.apkEnabled()})
+	}))
+	mux.HandleFunc("POST /api/apk/config", a.post(a.apkConfigHandler))
+	mux.HandleFunc("GET /api/apk/progress", a.get(func(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, a.apk.snapshot())
-	})
-	mux.HandleFunc("/api/apk/install", func(w http.ResponseWriter, r *http.Request) {
-		if !a.validMutation(r) || !a.apkEnabled() {
-			fail(w, 403, "请先启用网页 APK 安装")
-			return
+	}))
+	mux.HandleFunc("POST /api/apk/install", a.post(a.apkInstallHandler))
+}
+
+func (a *app) apkConfigHandler(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	var in struct{ Enabled *bool }
+	if json.NewDecoder(r.Body).Decode(&in) != nil || in.Enabled == nil {
+		fail(w, 400, "请选择启用或关闭")
+		return
+	}
+	lock, err := acquireWriteMaintenanceWait(a.state, maintenanceWait)
+	if err != nil {
+		fail(w, 409, msgMaintenance)
+		return
+	}
+	defer lock.Close()
+	if !a.authed(r) {
+		fail(w, 401, "login required")
+		return
+	}
+	path := filepath.Join(a.state, "apk-install.enabled")
+	if *in.Enabled {
+		err = os.WriteFile(path, []byte("1"), 0600)
+	} else {
+		err = os.Remove(path)
+		if os.IsNotExist(err) {
+			err = nil
 		}
-		a.updater.Lock()
-		if a.updating {
-			a.updater.Unlock()
-			fail(w, 409, "已有安装或更新任务")
-			return
-		}
-		a.updating = true
+	}
+	if err != nil {
+		fail(w, 500, "无法保存安装设置")
+		return
+	}
+	respond(w, 200, map[string]bool{"enabled": *in.Enabled})
+}
+
+func (a *app) apkInstallHandler(w http.ResponseWriter, r *http.Request) {
+	if !a.apkEnabled() {
+		fail(w, 403, "请先启用网页 APK 安装")
+		return
+	}
+	a.updater.Lock()
+	if a.updating {
 		a.updater.Unlock()
-		defer func() { a.updater.Lock(); a.updating = false; a.updater.Unlock() }()
-		lock, err := acquireWriteMaintenance(a.state)
-		if err != nil {
-			fail(w, 409, "服务正在维护")
-			return
-		}
-		defer lock.Close()
-		if !a.authed(r) || !a.apkEnabled() {
-			fail(w, 403, "forbidden")
-			return
-		}
-		rc := http.NewResponseController(w)
-		_ = rc.SetReadDeadline(time.Now().Add(5 * time.Minute))
-		_ = rc.SetWriteDeadline(time.Now().Add(7 * time.Minute))
-		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
-		defer cancel()
-		a.apk.progress("接收文件", 0, 0)
-		err = a.installAPK(ctx, w, r)
-		if err != nil {
-			a.apk.progress("安装失败", 0, 0)
-			fail(w, 400, err.Error())
-			return
-		}
-		a.metadata.invalidate()
-		a.apk.progress("安装完成", 0, 0)
-		respond(w, 200, map[string]string{"status": "installed"})
-	})
+		fail(w, 409, "已有安装或更新任务")
+		return
+	}
+	a.updating = true
+	a.updater.Unlock()
+	defer func() { a.updater.Lock(); a.updating = false; a.updater.Unlock() }()
+	// Taken before the (possibly large) body is read. A shared lock still
+	// excludes deployments, online updates and the Windows manager's APK job
+	// (all exclusive), while remote control keeps working during a long
+	// download; the updating flag above serialises web installs.
+	lock, err := acquireSharedMaintenance(a.state)
+	if err != nil {
+		fail(w, 409, msgMaintenance)
+		return
+	}
+	defer lock.Close()
+	if !a.authed(r) {
+		fail(w, 401, "login required")
+		return
+	}
+	if !a.apkEnabled() {
+		fail(w, 403, "请先启用网页 APK 安装")
+		return
+	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(5 * time.Minute))
+	_ = rc.SetWriteDeadline(time.Now().Add(7 * time.Minute))
+	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
+	defer cancel()
+	a.apk.progress("接收文件", 0, 0)
+	err = a.installAPK(ctx, w, r)
+	if err != nil {
+		a.apk.progress("安装失败", 0, 0)
+		fail(w, 400, err.Error())
+		return
+	}
+	a.metadata.invalidate()
+	a.apk.progress("安装完成", 0, 0)
+	respond(w, 200, map[string]string{"status": "installed"})
 }
 
 func (a *app) installAPK(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
@@ -260,7 +256,9 @@ func (a *app) installAPK(ctx context.Context, w http.ResponseWriter, r *http.Req
 	defer f.Close()
 	var src io.Reader
 	var total int64
-	switch r.Header.Get("Content-Type") {
+	// Parameters such as "; charset=utf-8" are legitimate and must not matter.
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	switch mediaType {
 	case "application/json":
 		r.Body = http.MaxBytesReader(w, r.Body, 8192)
 		var in struct{ URL string }
@@ -283,6 +281,9 @@ func (a *app) installAPK(ctx context.Context, w http.ResponseWriter, r *http.Req
 		a.apk.progress("设备正在下载", 0, 0)
 		res, err := c.Do(req)
 		if err != nil {
+			if explained := explainNetworkError(err, resolvConfPath); explained != err {
+				return explained
+			}
 			return errors.New("设备下载失败：请检查网络、证书和下载地址")
 		}
 		defer res.Body.Close()

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -88,16 +87,7 @@ func magiskLegacyHook(state string) bool {
 	}
 	return false
 }
-func magiskLegacyVersionSupported(v string) bool {
-	p := strings.Split(v, ".")
-	if len(p) != 3 {
-		return false
-	}
-	a, e := strconv.Atoi(p[0])
-	b, e2 := strconv.Atoi(p[1])
-	c, e3 := strconv.Atoi(p[2])
-	return e == nil && e2 == nil && e3 == nil && (a > 3 || a == 3 && (b > 0 || b == 0 && c >= 8))
-}
+func magiskLegacyVersionSupported(v string) bool { return versionAtLeast(v, 3, 0, 8) }
 func magiskBootTracked(state string) bool {
 	for _, name := range []string{magiskMarker, magiskIntent} {
 		if _, e := os.Lstat(filepath.Join(state, name)); !os.IsNotExist(e) {
@@ -355,13 +345,4 @@ func removeMagiskBoot(state string) (bootStatus, error) {
 	return getBootStatus(state)
 }
 
-func bootMagiskVersionSupported(v string) bool {
-	p := strings.Split(v, ".")
-	if len(p) != 3 {
-		return false
-	}
-	a, e := strconv.Atoi(p[0])
-	b, e2 := strconv.Atoi(p[1])
-	c, e3 := strconv.Atoi(p[2])
-	return e == nil && e2 == nil && e3 == nil && (a > 3 || a == 3 && (b > 0 || b == 0 && c >= 6))
-}
+func bootMagiskVersionSupported(v string) bool { return versionAtLeast(v, 3, 0, 6) }

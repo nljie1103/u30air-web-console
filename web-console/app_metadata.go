@@ -17,12 +17,20 @@ import (
 
 	"github.com/shogo82148/androidbinary"
 	"github.com/shogo82148/androidbinary/apk"
+	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
 )
 
-const maxAPKBytes int64 = 600 << 20
+// maxInstalledAPKBytes bounds installed APKs parsed for labels and icons;
+// maxAPKSize (apk.go) is the separate limit for web uploads.
+const maxInstalledAPKBytes int64 = 600 << 20
 const maxIconBytes = 160 << 10
 const appMetadataLifetime = 10 * time.Minute
+const iconlessMetadataLifetime = 5 * time.Minute
+
+// iconSize matches the native icon reader, and is sharp on 2x screens where
+// the app list shows icons at 36 CSS pixels.
+const iconSize = 96
 
 type appMetadata struct {
 	Package string
@@ -71,32 +79,46 @@ func (m *metadataStore) get(ctx context.Context, state, pkg string) appMetadata 
 	m.mu.Unlock()
 	result, err := nativeAppMetadata(ctx, state, pkg)
 	if err != nil {
-		path, err := appAPKPath(ctx, pkg, runWith)
-		if err != nil {
+		result = fallback
+		if path, pathErr := appAPKPath(ctx, pkg, runWith); pathErr == nil {
+			result = parseAPKMetadata(pkg, path)
+		} else if ctx.Err() != nil {
+			// The caller gave up; this is not a fact about the app, so it
+			// is not cached.
 			return fallback
 		}
-		result = parseAPKMetadata(pkg, path)
 	}
 	result.Checked = time.Now()
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if generation != m.generation {
-		m.mu.Unlock()
 		return result
 	}
 	if m.items == nil {
 		m.items = make(map[string]appMetadata)
 	}
-	if len(m.items) > 320 {
-		m.items = make(map[string]appMetadata)
+	if len(m.items) >= maxCachedApps {
+		for key, item := range m.items {
+			if time.Since(item.Checked) >= metadataLifetime(item) {
+				delete(m.items, key)
+			}
+		}
+		if len(m.items) >= maxCachedApps {
+			m.items = make(map[string]appMetadata)
+		}
 	}
+	// Results without an icon are cached too. v3.0.x kept them for only 30
+	// seconds (and failures not at all), so apps whose resources cannot be
+	// read were parsed again on every one-minute app-list refresh.
 	m.items[pkg] = result
-	m.mu.Unlock()
 	return result
 }
 
+const maxCachedApps = 2 * maxListedApps
+
 func metadataLifetime(meta appMetadata) time.Duration {
 	if !meta.HasIcon {
-		return 30 * time.Second
+		return iconlessMetadataLifetime
 	}
 	return appMetadataLifetime
 }
@@ -139,7 +161,7 @@ func parseAPKMetadata(pkg, path string) (result appMetadata) {
 		}
 	}()
 	fi, err := os.Stat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() <= 0 || fi.Size() > maxAPKBytes {
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() <= 0 || fi.Size() > maxInstalledAPKBytes {
 		return
 	}
 	// Do not let an installed but malformed APK force excessive allocations
@@ -210,23 +232,53 @@ func apkResourcesWithinLimits(path string) bool {
 
 func iconPNG(img image.Image) []byte {
 	bounds := img.Bounds()
-	if bounds.Dx() < 1 || bounds.Dy() < 1 || bounds.Dx() > 4096 || bounds.Dy() > 4096 {
+	if bounds.Dx() < 1 || bounds.Dy() < 1 || bounds.Dx() > maxIconSide || bounds.Dy() > maxIconSide {
 		return nil
 	}
-	const size = 64
-	dest := image.NewNRGBA(image.Rect(0, 0, size, size))
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			sx := bounds.Min.X + x*bounds.Dx()/size
-			sy := bounds.Min.Y + y*bounds.Dy()/size
-			dest.Set(x, y, img.At(sx, sy))
-		}
+	// Keep the aspect ratio and centre the icon on a transparent square. A
+	// smooth Catmull-Rom filter replaces v3.0.x nearest-neighbour sampling,
+	// which made downscaled launcher icons look jagged.
+	dest := image.NewNRGBA(image.Rect(0, 0, iconSize, iconSize))
+	w, h := iconSize, iconSize
+	if bounds.Dx() > bounds.Dy() {
+		h = max(1, bounds.Dy()*iconSize/bounds.Dx())
+	} else if bounds.Dy() > bounds.Dx() {
+		w = max(1, bounds.Dx()*iconSize/bounds.Dy())
 	}
+	x0, y0 := (iconSize-w)/2, (iconSize-h)/2
+	draw.CatmullRom.Scale(dest, image.Rect(x0, y0, x0+w, y0+h), img, bounds, draw.Over, nil)
 	var output bytes.Buffer
 	if png.Encode(&output, dest) != nil {
 		return nil
 	}
 	return output.Bytes()
+}
+
+const maxIconSide = 4096
+
+// decodeIconBounded reads only the image header first, so a resource that
+// claims enormous dimensions is rejected before any pixel buffer is allocated.
+func decodeIconBounded(data []byte, webpFormat bool) image.Image {
+	var cfg image.Config
+	var err error
+	if webpFormat {
+		cfg, err = webp.DecodeConfig(bytes.NewReader(data))
+	} else {
+		cfg, _, err = image.DecodeConfig(bytes.NewReader(data))
+	}
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxIconSide || cfg.Height > maxIconSide {
+		return nil
+	}
+	var img image.Image
+	if webpFormat {
+		img, err = webp.Decode(bytes.NewReader(data))
+	} else {
+		img, _, err = image.Decode(bytes.NewReader(data))
+	}
+	if err != nil {
+		return nil
+	}
+	return img
 }
 
 func fallbackRasterIcon(path, preferredStem string) image.Image {
@@ -271,11 +323,7 @@ func fallbackRasterIcon(path, preferredStem string) image.Image {
 		if err != nil {
 			continue
 		}
-		if strings.HasSuffix(target, ".webp") {
-			if img, err := webp.Decode(bytes.NewReader(data)); err == nil {
-				return img
-			}
-		} else if img, _, err := image.Decode(bytes.NewReader(data)); err == nil {
+		if img := decodeIconBounded(data, strings.HasSuffix(target, ".webp")); img != nil {
 			return img
 		}
 	}

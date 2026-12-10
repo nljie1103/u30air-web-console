@@ -36,7 +36,7 @@ func TestAuthConfigNoPasswordAndSessionRotation(t *testing.T) {
 	state := t.TempDir()
 	a := &app{
 		addr: "192.168.0.1:8765", state: state,
-		password: "previous", secret: randomBytes(32),
+		password: "previous",
 	}
 	h := a.handler()
 	request := func(method, path, body, cookie string) *httptest.ResponseRecorder {

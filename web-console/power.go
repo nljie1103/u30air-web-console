@@ -19,7 +19,7 @@ func executePowerAction(ctx context.Context, action string, run androidCommand) 
 		strings.Contains(output, "SecurityException") {
 		detail := strings.TrimSpace(output)
 		if len(detail) > 240 {
-			detail = detail[:240] + "…"
+			detail = truncateUTF8(detail, 240) + "…"
 		}
 		if detail == "" && err != nil {
 			detail = err.Error()

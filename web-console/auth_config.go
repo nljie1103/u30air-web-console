@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Password is intentionally not subject to a minimum length, case,
@@ -13,6 +14,12 @@ import (
 type authConfig struct {
 	Enabled  bool   `json:"enabled"`
 	Password string `json:"password"`
+}
+
+// readPasswordFile returns the legacy password.txt value. Only one trailing
+// line ending (LF, or CRLF left by a Windows editor) is not part of the password.
+func readPasswordFile(b []byte) string {
+	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
 }
 
 func loadAuthConfig(state, legacyPassword string) (authConfig, error) {
