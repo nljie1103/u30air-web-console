@@ -1,5 +1,5 @@
 {
-  "version": "3.1.1",
-  "title": "Go 安全修复与依赖更新",
-  "notes": "- 安全：改用 Go 1.27.5 构建设备端服务与 Windows 管理器，修复 3.1.0 所用 Go 1.27.4 中 net/http（含 HTTP/2）与 encoding/json 的 4 个标准库漏洞（GO-2026-7052、GO-2026-7051、GO-2026-7049、GO-2026-7038），本项目代码会调用到相关函数，建议更新；Windows 管理器同时把 golang.org/x/net 升级到 0.65，修复其中相同的 HTTP/2 漏洞（GO-2026-7052、GO-2026-7051）。\n- 依赖更新：Vite 8、Vue 3.5.47、@vitejs/plugin-vue 6.1、vue-tsc 3.4、TypeScript 6.0、Playwright 1.65、Wails 2.17.2、golang.org/x/sys 0.51、golang.org/x/image 0.49，以及 Windows 管理器间接依赖的 golang.org/x/net、x/crypto、x/text。\n- CI：GitHub Actions 升级到当前主版本（checkout 7、setup-go 7、setup-node 7、setup-python 7、setup-java 6、upload/download-artifact 7/8），继续固定到提交哈希；govulncheck 升级到 1.11.0。\n- 未升级：TypeScript 7 不再提供 vue-tsc 所需的编译器 API，会导致 Windows 管理器构建失败，暂留在 6.0；lucide-vue-next 已停止维护且新版会改变图标外观，暂留在 0.468。\n- Dependabot 改为按生态分组：每周最多为 Actions、Go、npm 各提一个合并请求，安全更新同样分组；更新随下一个版本提交合并。\n- 功能与界面无变化。测试说明：已通过 CI 自动化测试与浏览器测试；与 3.1.0 相同，尚未在 U30 Air 真机上验证。"
+  "version": "3.1.2",
+  "title": "图标库迁移到 @lucide/vue",
+  "notes": "- 界面：Windows 管理器的图标库从已停止维护的 lucide-vue-next 0.468 迁移到官方的 @lucide/vue 1.89。41 个图标逐一核对：15 个随新版细化了线条（如手机、软件包、设置、搜索、下载），其余不变；6 个已更名的图标改用新名称。尺寸、线宽、颜色、对齐与页面布局保持不变。\n- 无障碍：图标默认对读屏软件隐藏；侧边栏折叠、关闭提示和复制按钮补充了读屏名称。\n- Dependabot 不再需要针对 lucide 的忽略规则。\n- 设备端服务与各项功能无变化。测试说明：已通过 CI 自动化测试、浏览器测试和新旧界面逐屏截图对比；与之前版本相同，尚未在 U30 Air 真机与真实 Windows 电脑上验证。"
 }

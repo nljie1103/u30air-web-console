@@ -23,7 +23,7 @@ Python、PyInstaller 与用于生成 ICO 图标的 Pillow 依其各自开源许�
 
 ## Vue 3 与 Lucide 图标
 
-Windows 视觉界面采用 Vue 3 和 lucide-vue-next；依各自许可证提供。生产构建输出为本地静态资源，不通过 CDN 运行。
+Windows 视觉界面采用 Vue 3 和 @lucide/vue；依各自许可证提供。生产构建输出为本地静态资源，不通过 CDN 运行。
 
 - Vue 3：https://github.com/vuejs/core （MIT）
 - Lucide：https://lucide.dev/license （ISC）

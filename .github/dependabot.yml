@@ -42,8 +42,3 @@ updates:
       # loads, so `npm run build` fails. Revisit when vue-tsc supports it.
       - dependency-name: typescript
         versions: [">=7"]
-      # Deprecated in favour of @lucide/vue, and later releases redraw icons
-      # the Windows manager uses (1.0 changes 11 of its 41). Stay on 0.468.x
-      # and migrate deliberately as a UI change instead.
-      - dependency-name: lucide-vue-next
-        versions: [">=0.469.0"]

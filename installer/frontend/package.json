@@ -1,7 +1,7 @@
 {
   "name": "android-web-desktop-manager-ui",
   "private": true,
-  "version": "3.1.1",
+  "version": "3.1.2",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -9,7 +9,7 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
-    "lucide-vue-next": "^0.468.0",
+    "@lucide/vue": "^1.89.0",
     "vue": "^3.5.47"
   },
   "devDependencies": {

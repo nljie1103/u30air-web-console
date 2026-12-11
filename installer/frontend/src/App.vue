@@ -2,14 +2,15 @@
 import { version as clientVersion } from '../package.json'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  Activity, AppWindow, ArrowRight, ArrowUpRight,
-  Check, CheckCircle2, ChevronDown, ChevronRight, CircleAlert,
-  Clock3, CloudDownload, Code2, Copy, Download, FileArchive,
-  FolderOpen, HardDrive, Info, LayoutDashboard, Link2, ListFilter,
-  LoaderCircle, Menu, Monitor, Package, PanelLeftClose,
-  PanelLeftOpen, PlugZap, Power, RefreshCw, RotateCcw, Search,
-  Settings2, ShieldAlert, Smartphone, Terminal, Trash2, Unplug, Usb, Wifi, X,
-} from 'lucide-vue-next'
+  Activity, AppWindow, ArrowRight, ArrowUpRight, Check,
+  ChevronDown, ChevronRight, CircleCheck, CircleExclamationPoint,
+  Clock3, CloudDownload, CodeXml, Copy, Download, FileArchive,
+  FolderOpen, HardDrive, Info, LayoutDashboard, LinkHorizontal,
+  ListFilter, LoaderCircle, Menu, Monitor, Package,
+  PanelLeftClose, PanelLeftOpen, PlugZap, Power, RefreshCw,
+  RotateCcw, Search, Settings2, ShieldExclamationPoint,
+  Smartphone, Terminal, Trash, Unplug, Usb, Wifi, X,
+} from '@lucide/vue'
 
 type View = 'overview' | 'devices' | 'applications' | 'deployment' | 'logs' | 'settings'
 type Device = { serial: string; state: string; detail?: string }
@@ -895,7 +896,7 @@ watch(showSystem, () => {
       </nav>
       <div class="sidebar-spacer"></div>
       <div v-if="!collapsed" class="sidebar-bottom-card">
-        <span class="small-icon"><ShieldAlert :size="17" /></span>
+        <span class="small-icon"><ShieldExclamationPoint :size="17" /></span>
         <strong>本地安全管理</strong>
         <p>设备操作仅在本机执行，系统组件操作须二次确认。</p>
       </div>
@@ -909,7 +910,7 @@ watch(showSystem, () => {
     <div class="main-area">
       <header class="topbar">
         <div class="topbar-left">
-          <button type="button" class="icon-button mobile-collapse" @click="collapsed = !collapsed"><Menu :size="19" /></button>
+          <button type="button" class="icon-button mobile-collapse" :aria-label="collapsed ? '展开侧边栏' : '收起侧边栏'" @click="collapsed = !collapsed"><Menu :size="19" /></button>
           <span class="breadcrumb-root">管理平台</span>
           <ChevronRight :size="15" class="breadcrumb-chevron" />
           <span class="breadcrumb-active">{{ bodyTitle }}</span>
@@ -1003,7 +1004,7 @@ watch(showSystem, () => {
         </div>
 
         <div v-if="error && !infoDismissed" class="inline-error" role="alert">
-          <CircleAlert :size="18" /><span>{{ error }}</span>
+          <CircleExclamationPoint :size="18" /><span>{{ error }}</span>
           <button class="icon-button" title="关闭提醒" @click="infoDismissed = true"><X :size="16" /></button>
         </div>
 
@@ -1023,7 +1024,7 @@ watch(showSystem, () => {
             </div>
             <div class="stat-card">
               <div class="stat-icon orange"><Package :size="19" /></div>
-              <div class="stat-heading">网页桌面 <CheckCircle2 :size="15" /></div>
+              <div class="stat-heading">网页桌面 <CircleCheck :size="15" /></div>
               <div class="stat-value stat-truncate">{{ installedLabel }}</div>
               <div class="stat-footer">{{ installed ? '设备端服务已检测' : '选择设备进行部署' }}</div>
             </div>
@@ -1050,7 +1051,7 @@ watch(showSystem, () => {
                   <span class="micro-text">Android {{ info.android || '—' }} · {{ info.abi || '—' }}</span></div>
               </div>
               <div v-else class="empty-hero"><PlugZap :size="28" /><strong>尚未选择设备</strong><span>通过 USB 或局域网连接 Android 设备。</span>
-                <button class="btn btn-outline" type="button" @click="chooseNetwork"><Link2 :size="15" />连接局域网设备</button>
+                <button class="btn btn-outline" type="button" @click="chooseNetwork"><LinkHorizontal :size="15" />连接局域网设备</button>
               </div>
               <div class="info-grid">
                 <div class="info-item"><span>设备品牌</span><b>{{ info.brand || '—' }}</b></div>
@@ -1134,7 +1135,7 @@ watch(showSystem, () => {
           <section class="panel apk-panel">
             <div class="panel-head"><div><h2>APK 安装器</h2><p>通过电脑网络下载 APK，或直接选择本地安装包</p></div><Package :size="20" /></div>
             <div class="apk-fields">
-              <div class="input-with-icon"><Link2 :size="17" /><input v-model="apkLink" aria-label="APK 下载链接" placeholder="https://…/app.apk" /></div>
+              <div class="input-with-icon"><LinkHorizontal :size="17" /><input v-model="apkLink" aria-label="APK 下载链接" placeholder="https://…/app.apk" /></div>
               <button class="btn btn-primary" :disabled="!selectedReady || !!loading || !apkLink.trim()" @click="installAPK(true)"><Download :size="16" /> 下载并安装</button>
               <button class="btn btn-outline" :disabled="!selectedReady || !!loading" @click="installAPK(false)"><FolderOpen :size="16" /> 本地 APK</button>
             </div>
@@ -1169,7 +1170,7 @@ watch(showSystem, () => {
               </table>
               <div v-if="!filteredApps.length" class="table-empty"><AppWindow :size="28" /><strong>没有匹配的应用</strong><span>调整搜索条件或检查设备连接。</span></div>
             </div>
-            <div class="panel-footnote"><ShieldAlert :size="16" />系统组件操作可能影响设备功能，必须输入完整包名确认；关键系统组件禁止修改。</div>
+            <div class="panel-footnote"><ShieldExclamationPoint :size="16" />系统组件操作可能影响设备功能，必须输入完整包名确认；关键系统组件禁止修改。</div>
           </section>
         </template>
 
@@ -1206,7 +1207,7 @@ watch(showSystem, () => {
               <label v-if="installState === 'absent'" class="auth-check"><input v-model="installBoot" type="checkbox" />安装后开启设备开机自启</label>
               <p v-if="installState === 'absent' && installBoot" class="field-help">自动优先使用可用 Root；不支持时自动使用普通 ADB 自启。</p>
               <div class="auth-setup">
-                <div class="auth-setup-head"><ShieldAlert :size="17" /><strong>网页登录设置</strong></div>
+                <div class="auth-setup-head"><ShieldExclamationPoint :size="17" /><strong>网页登录设置</strong></div>
                 <label v-if="installed" class="auth-check"><input v-model="keepExistingAuth" type="checkbox" />升级时保留原来的网页登录设置</label>
                 <p v-if="installState === 'unknown'" class="field-help network-warn">无法确认安装状态，请刷新设备信息。不会修改现有认证。</p>
                 <div v-if="installState === 'absent' || (installed && !keepExistingAuth)">
@@ -1225,7 +1226,7 @@ watch(showSystem, () => {
               </div>
               <div class="separator"></div>
               <div class="danger-row"><div><strong>卸载设备端服务</strong><p>删除项目程序、历史版本、口令与运行日志。</p></div>
-                <button class="btn btn-destructive-outline" :disabled="!selectedReady || !installed || !!loading" @click="uninstall"><Trash2 :size="15" />卸载</button></div>
+                <button class="btn btn-destructive-outline" :disabled="!selectedReady || !installed || !!loading" @click="uninstall"><Trash :size="15" />卸载</button></div>
             </section>
             <section class="panel">
               <p v-if="!installed && deployTab!=='install'" class="field-help">请先部署设备端网页服务。</p>
@@ -1292,7 +1293,7 @@ watch(showSystem, () => {
                     autocomplete="new-password" placeholder="留空保持旧密码；无复杂度要求" />
                 </template>
                 <button class="btn btn-outline full-button auth-save" :disabled="!selectedReady || !!loading || !currentAuthKnown" @click="saveAuth">
-                  <ShieldAlert :size="16" />保存网页登录设置
+                  <ShieldExclamationPoint :size="16" />保存网页登录设置
                 </button>
               </div>
             </section>
@@ -1302,7 +1303,7 @@ watch(showSystem, () => {
         <template v-else-if="current === 'logs'">
           <section class="panel log-panel">
             <div class="panel-head"><div><h2>运行日志</h2><p>本次管理器会话中的操作记录与错误信息</p></div>
-              <button class="btn btn-outline" :disabled="!!loading" @click="clearLogs"><Trash2 :size="15" /> 清空日志</button>
+              <button class="btn btn-outline" :disabled="!!loading" @click="clearLogs"><Trash :size="15" /> 清空日志</button>
             </div>
             <div class="logs-toolbar"><div><span class="log-live-dot"></span> 本地会话日志</div><span>{{ entries.length }} 条记录</span></div>
             <div class="console-rows">
@@ -1320,7 +1321,7 @@ watch(showSystem, () => {
             <section class="panel">
               <div class="panel-head"><div><h2>ADB 工具</h2><p>选择本地 Platform Tools，或获取 Google 官方组件</p></div><span class="tag" :class="adbPath ? 'tag-success' : 'tag-warn'">{{ adbPath ? '已配置' : '未配置' }}</span></div>
               <label class="field-label">当前 ADB 路径</label>
-              <div class="read-only-path"><Code2 :size="17" /><span>{{ adbPath || '尚未检测到 adb.exe' }}</span></div>
+              <div class="read-only-path"><CodeXml :size="17" /><span>{{ adbPath || '尚未检测到 adb.exe' }}</span></div>
               <div class="button-row settings-actions"><button class="btn btn-outline" :disabled="!!loading" @click="chooseAdb"><FolderOpen :size="16" />选择 adb.exe</button>
                 <button class="btn btn-primary" :disabled="!!loading" @click="downloadAdb"><Download :size="16" />获取官方 ADB</button></div>
             </section>
@@ -1357,17 +1358,17 @@ watch(showSystem, () => {
     </div>
 
     <div v-if="toast" class="toast" :class="toast.type" role="status">
-      <CheckCircle2 v-if="toast.type === 'success'" :size="18" />
-      <CircleAlert v-else-if="toast.type === 'error'" :size="18" />
+      <CircleCheck v-if="toast.type === 'success'" :size="18" />
+      <CircleExclamationPoint v-else-if="toast.type === 'error'" :size="18" />
       <Info v-else :size="18" />
       <span>{{ toast.message }}</span>
-      <button class="toast-close" @click="toast = null"><X :size="16" /></button>
+      <button class="toast-close" aria-label="关闭提示" @click="toast = null"><X :size="16" /></button>
     </div>
 
     <div v-if="modal" class="dialog-backdrop" role="presentation" @click.self="closeDialog">
       <div class="dialog-panel" tabindex="-1" role="dialog" aria-modal="true" :aria-label="modal.title">
         <button class="dialog-close" title="关闭" aria-label="关闭弹窗" @click="closeDialog"><X :size="17" /></button>
-        <div class="dialog-icon" :class="{ danger: modal.destructive }"><ShieldAlert v-if="modal.destructive" :size="22" /><Info v-else :size="22" /></div>
+        <div class="dialog-icon" :class="{ danger: modal.destructive }"><ShieldExclamationPoint v-if="modal.destructive" :size="22" /><Info v-else :size="22" /></div>
         <h2>{{ modal.title }}</h2><p v-if="modal.serial" class="dialog-description">目标设备：<strong>{{ modal.serial }}</strong></p><p class="dialog-description">{{ modal.description }}</p>
         <template v-if="modal.inputLabel">
           <label class="field-label" for="dialogInput">{{ modal.inputLabel }}</label>
@@ -1384,8 +1385,8 @@ watch(showSystem, () => {
       <div class="dialog-panel" tabindex="-1" role="dialog" aria-modal="true" aria-label="安装完成">
         <div class="dialog-icon success"><Check :size="23" /></div>
         <h2>安装已完成</h2><p class="dialog-description">设备 {{ pendingInstall.serial }} 的网页桌面 v{{ pendingInstall.version }} 已部署，{{ pendingInstall.auth_kept ? '已保留原网页登录设置。' : pendingInstall.password ? '请妥善保存自定义的登录密码。' : '已设置为免密码访问。' }}</p>
-        <div class="result-field"><small>访问地址</small><div><b>{{ pendingInstall.url }}</b><button @click="copyText(pendingInstall.url)"><Copy :size="15" /></button></div></div>
-        <div v-if="pendingInstall.password" class="result-field"><small>网页登录密码</small><div><b>{{ pendingInstall.password }}</b><button @click="copyText(pendingInstall.password)"><Copy :size="15" /></button></div></div>
+        <div class="result-field"><small>访问地址</small><div><b>{{ pendingInstall.url }}</b><button type="button" aria-label="复制访问地址" @click="copyText(pendingInstall.url)"><Copy :size="15" /></button></div></div>
+        <div v-if="pendingInstall.password" class="result-field"><small>网页登录密码</small><div><b>{{ pendingInstall.password }}</b><button type="button" aria-label="复制网页登录密码" @click="copyText(pendingInstall.password)"><Copy :size="15" /></button></div></div>
         <div v-else class="result-field"><small>网页登录</small><div><b>{{ pendingInstall.auth_kept ? '保留现有设置' : '无需密码' }}</b></div></div>
         <p v-if="pendingInstall.bootMessage" class="field-help">{{pendingInstall.bootMessage}}</p>
         <button v-if="pendingInstall.bootPending" class="btn btn-outline full-button" @click="pendingInstall=null;openWeb()">打开网页完成自启设置</button>
