@@ -1,16 +1,49 @@
 version: 2
-# Weekly dependency and security update proposals. Nothing merges on its own;
-# every proposal still has to pass the full CI workflow.
+# Weekly dependency and security update proposals, grouped so that each
+# ecosystem raises at most one pull request covering all of its directories.
+# Nothing merges on its own: main holds exactly one commit per release, so
+# accepted updates are folded into the next version commit after the full CI
+# workflow passes, and the Dependabot pull requests are then closed.
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+      github-actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
   - package-ecosystem: gomod
     directories: [/web-console, /installer/host]
     schedule:
       interval: weekly
+    groups:
+      go-modules:
+        patterns: ["*"]
+      go-modules-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
   - package-ecosystem: npm
     directories: [/installer/frontend, /web-console/tests]
     schedule:
       interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      # TypeScript 7 no longer ships the JavaScript compiler API that vue-tsc
+      # loads, so `npm run build` fails. Revisit when vue-tsc supports it.
+      - dependency-name: typescript
+        versions: [">=7"]
+      # Deprecated in favour of @lucide/vue, and later releases redraw icons
+      # the Windows manager uses (1.0 changes 11 of its 41). Stay on 0.468.x
+      # and migrate deliberately as a UI change instead.
+      - dependency-name: lucide-vue-next
+        versions: [">=0.469.0"]

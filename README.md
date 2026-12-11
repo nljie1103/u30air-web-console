@@ -254,7 +254,7 @@ password.txt 是首次安装生成的初始口令；在界面中设置过密码�
 <details>
 <summary><strong>Windows 客户端</strong></summary>
 
-需要 Windows、Go 1.26 或更新版本（正式发布用 1.27.4）、Node.js 22 和 Python 3.12。使用 PowerShell：
+需要 Windows、Go 1.26 或更新版本（正式发布用 1.27.5）、Node.js 22.12 或更新版本和 Python 3.12。使用 PowerShell：
 
 ```powershell
 npm ci --prefix installer/frontend
@@ -288,7 +288,7 @@ go build -trimpath -tags desktop,production -ldflags "-s -w -H windowsgui" -o An
 <details>
 <summary><strong>Android ARM64 服务</strong></summary>
 
-需要 Go 1.26 或更新版本；正式发布使用 Go 1.27.4：
+需要 Go 1.26 或更新版本；正式发布使用 Go 1.27.5：
 
 ```bash
 cd web-console
@@ -314,7 +314,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags nativeicons -trimpath -ldfl
 
 浏览器测试需要本机 Chrome、Edge 或 Chromium，可用 `AWD_BROWSER_PATH` 指定路径。设备事务测试会启动真实进程，需要一个已分配给本机的私有 IPv4；默认路由没有私有地址时，可用 `AWD_TEST_LAN_IP` 指定。
 
-GitHub Actions 对每次推送和 Pull Request 先运行格式检查、`go vet`、全部测试、`govulncheck` 与 npm 安全审计，通过后才构建 Android 安装包和 Windows 客户端；只有 main 分支会创建 Release。所有 Action 固定到提交哈希，依赖更新由 Dependabot 每周提出。
+GitHub Actions 对每次推送和 Pull Request 先运行格式检查、`go vet`、全部测试、`govulncheck` 与 npm 安全审计，通过后才构建 Android 安装包和 Windows 客户端；只有 main 分支会创建 Release。所有 Action 固定到提交哈希。Dependabot 每周按生态（Actions、Go、npm）各提一个分组合并请求，安全更新同样分组；更新不直接合并，而是在通过完整 CI 后随下一个版本提交发布。
 
 开机辅助 APK 使用离线签名，公开 APK 仅作为必要的发行输入保留；CI 使用 Android SDK 34、Java 21 重新编译并逐字节验证 DEX 与清单，同时校验签名证书。维护者更新 APK 时须使用同一专用签名密钥，密钥不进入仓库。
 
