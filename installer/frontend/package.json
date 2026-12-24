@@ -9,14 +9,14 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
-    "@lucide/vue": "^1.89.0",
-    "vue": "^3.5.47"
+    "@lucide/vue": "^1.94.0",
+    "vue": "^3.5.48"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.1.1",
-    "playwright-core": "^1.65.2",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "playwright-core": "^1.66.1",
     "typescript": "~6.0.3",
-    "vite": "^8.4.2",
-    "vue-tsc": "^3.4.1"
+    "vite": "^8.4.5",
+    "vue-tsc": "^3.4.4"
   }
 }
